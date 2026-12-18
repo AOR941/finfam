@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="ca" data-theme="light">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f766e">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <title>Finances Familiars</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="stylesheet" href="./styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+</head>
+<body>
+
+  <!-- Loader inicial només quan no hi ha memòria cau -->
+  <div id="loader" class="loader-overlay hidden">
+    <div class="spinner"></div>
+    <div id="loader-msg" class="loader-txt">Sincronitzant amb Google Sheets...</div>
+  </div>
+
+  <!-- Capçalera amb auto-ocultació en fer scroll -->
+  <header id="app-header">
+    <div class="hdr-inner">
+      <div class="hdr-brand-row">
+        <div class="brand">
+          <span class="brand-logo">📊</span>
+          <span id="app-title">Finances Familiars</span>
+          <span class="ver-badge">v0.2</span>
+        </div>
+        <div class="controls">
+          <select id="sel-proc" title="Filtra per Diari / Procedència"></select>
+          <select id="sel-year" title="Any de consulta"></select>
+          <select id="sel-month" title="Mes de consulta"></select>
+          <button type="button" id="btn-discreet" class="icon-btn" title="Mode discreció: oculta els imports">👁️</button>
+          <button type="button" id="btn-refresh" class="icon-btn" title="Sincronitza ara amb el Nucli">↻</button>
+          <button type="button" id="btn-theme" class="icon-btn" title="Canvia tema clar / fosc">🌓</button>
+          <div class="links-menu" id="links-menu">
+            <button type="button" id="btn-links" class="icon-btn txt-btn" title="Obre els fulls de Google Sheets">Fulls ▾</button>
+            <div class="links-content" id="links-list"></div>
+          </div>
+          <button type="button" id="btn-settings" class="icon-btn" title="Connexió i perfils (Sandbox / Producció)">⚙️</button>
+        </div>
+      </div>
+
+      <div class="hdr-status-row">
+        <div class="status-bar" id="status-bar"></div>
+        <div id="sync-badge" class="sync-badge"></div>
+      </div>
+    </div>
+
+    <nav class="nav-tabs desktop-tabs" aria-label="Seccions principals (escriptori)">
+      <button type="button" class="tab-btn active" data-tab="inici">
+        <span class="tab-ico">🏠</span><span class="tab-txt">1. Inici</span>
+      </button>
+      <button type="button" class="tab-btn" data-tab="pressupost">
+        <span class="tab-ico">🎯</span><span class="tab-txt">2. Pressupost</span>
+      </button>
+      <button type="button" class="tab-btn" data-tab="comparatives">
+        <span class="tab-ico">⚖️</span><span class="tab-txt">3. Comparatives</span>
+      </button>
+      <button type="button" class="tab-btn" data-tab="explorador">
+        <span class="tab-ico">🔎</span><span class="tab-txt">4. Explorador</span>
+      </button>
+    </nav>
+  </header>
+
+  <nav class="nav-tabs mobile-tabs" aria-label="Seccions principals (mòbil)">
+    <button type="button" class="tab-btn active" data-tab="inici">
+      <span class="tab-ico">🏠</span><span class="tab-txt">Inici</span>
+    </button>
+    <button type="button" class="tab-btn" data-tab="pressupost">
+      <span class="tab-ico">🎯</span><span class="tab-txt">Pressupost</span>
+    </button>
+    <button type="button" class="tab-btn" data-tab="comparatives">
+      <span class="tab-ico">⚖️</span><span class="tab-txt">Comparar</span>
+    </button>
+    <button type="button" class="tab-btn" data-tab="explorador">
+      <span class="tab-ico">🔎</span><span class="tab-txt">Explorar</span>
+    </button>
+  </nav>
+
+  <main id="app-main">
+    <!-- ==================== PESTANYA 1: INICI ==================== -->
+    <section id="tab-inici">
+      <div id="inici-banners"></div>
+      <div class="grid-kpi" id="inici-kpis"></div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-hdr">
+            <div class="card-title">
+              🗓️ Mapa de calor mensual i anual
+              <button type="button" class="info-tip" data-tip="Balanç mensual net (Ingressos menys Despeses). Exclou traspassos propis i reemborsables. En vista familiar s'anul·len els traspassos al Comú. Toca qualsevol mes o el total anual per obrir l'anàlisi detallada.">ⓘ</button>
+            </div>
+            <div class="chk-group">
+              <label class="chk-pill"><input type="checkbox" id="hm-inv"> Restar Inversió</label>
+              <label class="chk-pill"><input type="checkbox" id="hm-ext"> Incloure Extraord.</label>
+              <label class="chk-pill"><input type="checkbox" id="hm-all"> Des de 2014</label>
+            </div>
+          </div>
+          <div class="tbl-wrap heatmap-wrap" id="heatmap-box"></div>
+        </div>
+
+        <div class="col-stack">
+          <div class="card">
+            <div class="card-hdr">
+              <div class="card-title">
+                🎯 Bosses anuals (<span class="lbl-year"></span>)
+                <button type="button" class="info-tip" data-tip="Partides de despesa no lineal amb sostre anual global per a tota la família (viatges, regals, roba, imprevistos...). No resten del disponible variable mensual. Toca una barra per inspeccionar-ne els moviments.">ⓘ</button>
+              </div>
+              <span class="kpi-lbl" id="bosses-tot-lbl"></span>
+            </div>
+            <div id="bosses-inici-box"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-hdr">
+              <div class="card-title">
+                🏦 Tresoreria i pendents
+                <button type="button" class="info-tip" data-tip="Saldo banc avui: moviments amb Data Moviment <= avui (o data Crèdit <= avui). Compromès: saldo final restant càrrecs a crèdit futurs i moviments postdatats. Les entitats amb Rol = Pont s'exclouen.">ⓘ</button>
+              </div>
+              <div class="chk-group">
+                <select id="tres-sort" class="sel-sm" title="Ordena els comptes">
+                  <option value="saldo">Ord: Saldo</option>
+                  <option value="compte">Ord: Compte</option>
+                  <option value="persona">Ord: Persona</option>
+                </select>
+                <label class="chk-pill"><input type="checkbox" id="chk-inactive-acc"> Inactius</label>
+              </div>
+            </div>
+            <div id="saldos-box"></div>
+            <div id="pendents-box"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-hdr">
+          <div class="card-title">
+            📈 Evolució de la liquiditat acumulada (des del 2014)
+            <button type="button" class="info-tip" data-tip="Suma històrica acumulada mes a mes de tots els comptes reals (excloent entitats Pont). Reflecteix el coixí de tresoreria líquida disponible.">ⓘ</button>
+          </div>
+          <span class="kpi-lbl" id="liq-end-lbl"></span>
+        </div>
+        <div class="chart-box"><canvas id="chart-liq"></canvas></div>
+      </div>
+    </section>
+
+    <!-- ==================== PESTANYA 2: PRESSUPOST ==================== -->
+    <section id="tab-pressupost" class="hidden">
+      <div id="pressupost-banners"></div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-hdr">
+            <div class="card-title">
+              📉 Ritme mensual en negatiu
+              <button type="button" class="info-tip" data-tip="La corba baixa des de 0 € a mesura que es gasta durant el mes (excloent Bosses anuals i Imprevistos). Si la corba es manté per sobre de la diagonal puntejada, vas per sota del ritme previst (favorable).">ⓘ</button>
+            </div>
+            <div class="chk-group">
+              <label class="chk-pill"><input type="checkbox" id="pace-inc-fix"> Incloure Fix mensual</label>
+              <span class="kpi-lbl" id="pace-m-lbl"></span>
+            </div>
+          </div>
+          <div class="chart-box-sm"><canvas id="chart-pace-m"></canvas></div>
+        </div>
+
+        <div class="card">
+          <div class="card-hdr">
+            <div class="card-title">
+              🛡️ Ritme anual vs. Llindars d'Estalvi
+              <button type="button" class="info-tip" data-tip="Despesa anual acumulada (Fix + Variable + Bosses + Imprevistos, sense Extraordinaris) en pendent negatiu comparada amb els llindars d'estalvi sobre l'Ingrés anual previst. Mantenir-se per sobre de la línia verda vol dir superar l'objectiu màxim d'estalvi.">ⓘ</button>
+            </div>
+            <span class="kpi-lbl" id="pace-y-lbl"></span>
+          </div>
+          <div class="chart-box-sm"><canvas id="chart-pace-y"></canvas></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-hdr">
+          <div class="card-title">
+            🛒 Variable mensual (<span class="lbl-month-year"></span>)
+            <button type="button" class="info-tip" data-tip="Despesa quotidiana gestionable mes a mes. Alimenta el Disponible mensual, el marge €/dia i l'Arrossegament YTD de la portada.">ⓘ</button>
+          </div>
+        </div>
+        <div class="tbl-wrap" id="bud-var-box"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-hdr">
+          <div class="card-title">
+            📌 Fix mensual (<span class="lbl-month-year"></span>)
+            <button type="button" class="info-tip" data-tip="Rebuts, quotes i compromisos estructurals mensuals (hipoteca, escola, subministraments, assegurances...).">ⓘ</button>
+          </div>
+        </div>
+        <div class="tbl-wrap" id="bud-fix-box"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-hdr">
+          <div class="card-title">
+            🎯 Bosses anuals i Imprevistos (<span class="lbl-year"></span>)
+            <button type="button" class="info-tip" data-tip="Còmput anual acumulat de gener a desembre. La Bossa d'Imprevistos recull tots els moviments etiquetats amb Excepció = Imprevist.">ⓘ</button>
+          </div>
+        </div>
+        <div class="tbl-wrap" id="bud-bossa-box"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-hdr">
+          <div class="card-title">
+            🏷️ Lupa transversal de Projectes
+            <button type="button" class="info-tip" data-tip="Seguiment transversal per etiqueta de Projecte (sense tallar pel canvi d'any, ideal per Nadal o viatges). És una lupa analítica: els imports ja compten dins la seva categoria/bossa corresponent.">ⓘ</button>
+          </div>
+        </div>
+        <div class="tbl-wrap" id="bud-proj-box"></div>
+      </div>
+    </section>
+
+    <!-- ==================== PESTANYA 3: COMPARATIVES ==================== -->
+    <section id="tab-comparatives" class="hidden">
+      <div class="card">
+        <div class="card-hdr">
+          <div class="card-title">
+            ⚖️ Comparativa entre períodes
+            <button type="button" class="info-tip" data-tip="Compara el mes seleccionat amb el mes immediatament anterior i amb el mateix mes de l'any passat, així com l'acumulat anual complet.">ⓘ</button>
+          </div>
+          <div class="chk-group">
+            <select id="comp-tipus" class="sel-sm" title="Tipus de moviment"></select>
+            <select id="comp-level" class="sel-sm" title="Nivell d'agrupació">
+              <option value="area">Per Àrea</option>
+              <option value="grup" selected>Per Grup</option>
+              <option value="cat">Per Categoria (Vigència)</option>
+            </select>
+            <label class="chk-pill"><input type="checkbox" id="comp-ext"> Incloure Extraord.</label>
+          </div>
+        </div>
+        <div class="tbl-wrap" id="comp-table-box"></div>
+      </div>
+
+      <div class="grid-2">
+        <div class="card">
+          <div class="card-hdr">
+            <div class="card-title">📊 Distribució anual (<span class="lbl-year"></span>)</div>
+          </div>
+          <div class="chart-box"><canvas id="chart-dist"></canvas></div>
+        </div>
+        <div class="card">
+          <div class="card-hdr">
+            <div class="card-title">
+              🔁 Comparador de Sèries de Projectes
+              <button type="button" class="info-tip" data-tip="Compara el cost total i el desglossament per categories entre diferents edicions d'una mateixa sèrie (p. ex. Nadal o Vacances Estiu).">ⓘ</button>
+            </div>
+            <select id="comp-serie" class="sel-sm"></select>
+          </div>
+          <div class="chart-box"><canvas id="chart-serie"></canvas></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-hdr">
+          <div class="card-title">
+            🧾 Matriu dels últims 12 mesos — Despesa Fixa
+            <button type="button" class="info-tip" data-tip="Mostra els últims 12 mesos de cada categoria amb Estructura = Fix. Es ressalten en vermell els mesos que superen en més d'un 20% la mitjana anual per detectar pujades de tarifes o rebuts atípics.">ⓘ</button>
+          </div>
+        </div>
+        <div class="tbl-wrap" id="fix12-box"></div>
+      </div>
+    </section>
+
+    <!-- ==================== PESTANYA 4: EXPLORADOR ==================== -->
+    <section id="tab-explorador" class="hidden">
+      <div class="card">
+        <div class="card-hdr">
+          <div class="card-title">
+            🔎 Filtres en cascada i accessos ràpids
+            <button type="button" class="info-tip" data-tip="Els selectors de Tipus, Àrea, Grup i Categoria es filtren en cascada. Les barres mensuals/anuals es mostren en positiu i la vista acumulada de despesa es dibuixa en pendent negatiu.">ⓘ</button>
+          </div>
+          <div id="preset-btns" class="chk-group"></div>
+        </div>
+        <div class="explorer-grid">
+          <select id="ex-tipus" title="Tipus"></select>
+          <select id="ex-yfrom" title="Des de l'any"></select>
+          <select id="ex-yto" title="Fins a l'any"></select>
+          <select id="ex-area" title="Àrea"><option value="">Totes les Àrees</option></select>
+          <select id="ex-grup" title="Grup"><option value="">Tots els Grups</option></select>
+          <select id="ex-cat" title="Categoria"><option value="">Totes les Categories</option></select>
+          <select id="ex-estr" title="Estructura">
+            <option value="">Fix + Variable</option>
+            <option value="Fix">Només Fix</option>
+            <option value="Variable">Només Variable</option>
+          </select>
+          <select id="ex-nec" title="Necessitat">
+            <option value="">Totes Necessitats</option>
+            <option value="Bàsica">Bàsica</option>
+            <option value="Comfort">Comfort</option>
+            <option value="Extra">Extra</option>
+          </select>
+          <select id="ex-proj" title="Projecte"><option value="">Tots els Projectes</option></select>
+          <select id="ex-exc" title="Excepció">
+            <option value="NO_EXT">Operatiu + Imprevist</option>
+            <option value="OPERATIU">Només Operatiu</option>
+            <option value="Imprevist">Només Imprevist</option>
+            <option value="Extraordinari">Només Extraordinari</option>
+            <option value="ALL">Tot (incl. Extraordinari)</option>
+          </select>
+          <input type="text" id="ex-q" placeholder="Cerca concepte, entitat o comentari...">
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-hdr">
+          <div id="ex-summary" class="ex-summary-txt"></div>
+          <div class="chk-group">
+            <select id="ex-period" class="sel-sm">
+              <option value="mensual">Barres Mensuals</option>
+              <option value="anual">Barres Anuals</option>
+              <option value="acumulat">Corba Acumulada</option>
+            </select>
+            <select id="ex-stack" class="sel-sm">
+              <option value="total">Sèrie única</option>
+              <option value="cat">Apilat per Categoria</option>
+              <option value="grup">Apilat per Grup</option>
+            </select>
+            <button type="button" id="btn-ex-drawer" class="btn-soft"> Panell d'anàlisi ↗</button>
+          </div>
+        </div>
+        <div class="chart-box"><canvas id="chart-exp"></canvas></div>
+      </div>
+
+      <div class="card">
+        <div class="card-hdr">
+          <div class="card-title">📋 Moviments filtrats (fins a 250 més recents)</div>
+        </div>
+        <div id="ex-movs-box"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ==================== DRAWER D'INSPECCIÓ I CONCILIACIÓ ==================== -->
+  <div class="drawer-backdrop" id="drawer-bg">
+    <aside class="drawer" id="drawer-panel" aria-labelledby="drawer-title">
+      <div class="drawer-hdr">
+        <div id="drawer-title" class="drawer-title">Detall</div>
+        <button type="button" id="btn-close-drawer" class="btn-close">✕ Tanca</button>
+      </div>
+      <div id="drawer-body" class="drawer-body"></div>
+    </aside>
+  </div>
+
+  <!-- ==================== MODAL DE CONNEXIÓ I PERFILS (OAUTH + NUCLI) ==================== -->
+  <div class="modal-backdrop hidden" id="setup-modal">
+    <div class="modal-card">
+      <div class="modal-hdr">
+        <div>
+          <h2 class="modal-title">🔐 Connexió privada al Nucli</h2>
+          <p class="modal-sub">Les credencials es desen únicament en aquest navegador (mai a GitHub).</p>
+        </div>
+        <button type="button" id="btn-close-setup" class="btn-close hidden">✕</button>
+      </div>
+
+      <div id="saved-profiles-box" class="profiles-box hidden"></div>
+
+      <form id="setup-form" class="setup-form">
+        <label class="fld">
+          <span>Nom del perfil (ex: Sandbox o Producció)</span>
+          <input type="text" id="inp-prof-name" placeholder="Nucli Sandbox" required>
+        </label>
+        <label class="fld">
+          <span>Google OAuth Client ID</span>
+          <input type="text" id="inp-client-id" placeholder="123456789-abc...apps.googleusercontent.com" required>
+        </label>
+        <label class="fld">
+          <span>ID o URL completa de Google Sheets del Nucli</span>
+          <input type="text" id="inp-sheet-id" placeholder="https://docs.google.com/spreadsheets/d/..." required>
+        </label>
+        <div id="setup-error" class="err-box hidden"></div>
+        <div class="modal-actions">
+          <button type="submit" class="btn-accent">Connecta amb Google</button>
+          <button type="button" id="btn-share-setup" class="btn-soft" title="Copia un enllaç amb aquests paràmetres al fragment # per obrir-lo al mòbil en 1 toc">📲 Copia enllaç per al mòbil</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Popover universal per a tooltips (ⓘ) compatible amb mòbil i escriptori -->
+  <div id="tip-popover" class="tip-popover hidden" role="tooltip"></div>
+
+  <!-- Toast discret d'avisos -->
+  <div id="toast" class="toast hidden"></div>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
