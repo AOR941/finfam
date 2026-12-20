@@ -1,20 +1,31 @@
 /**
- * FINANCES FAMILIARS v0.2 — js/ui-drawer.js
- * Inspector progressiu de moviments (Resum + Moviments amb cerca, subfiltres i ordenació)
- * i panell de Control de Conciliació de Traspassos (ocultant files a 0,00 € per defecte).
+ * FINANCES FAMILIARS v0.3 — js/ui-drawer.js
+ * Inspector multinivell progressiu (Grup -> Categoria -> Moviments, amb agrupació per Concepte,
+ * botó Enrere + fil d'Ariadna, focus en Despeses i filtres unificats) i Control de Conciliació.
  */
 
-import { esc, fmtEur, calcConciliacio } from './engine.js';
+import { esc, fmtEur, normKey, getLevelIcon, calcConciliacio } from './engine.js';
 
 let S = null;
 let D = {
   mode: 'movs', // 'movs' | 'conc'
   title: '',
   baseList: [],
-  view: 'movs', // 'resum' | 'movs'
-  groupBy: 'grup', // 'grup' | 'cat' | 'compte' | 'coment'
+  hasMixedSigns: false,
+  signMode: 'all', // 'exp' | 'inc' | 'all'
+  view: 'resum', // 'resum' | 'movs'
+  groupBy: 'grup', // 'grup' | 'cat' | 'concepte' | 'compte' | 'coment'
+  navStack: [],
+  // Filtres de navegació (drill-down)
   fGrup: '',
   fCat: '',
+  fConcepte: '',
+  fConcepteLabel: '',
+  fCompte: '',
+  fCompteLabel: '',
+  fComent: '',
+  // Subfiltres transversals d'usuari
+  showMoreFilters: false,
   fProc: '',
   fProj: '',
   fExc: '',
@@ -28,11 +39,15 @@ export function initDrawer(state) {
   S = state;
   const bg = document.getElementById('drawer-bg');
   const closeBtn = document.getElementById('btn-close-drawer');
+  const backBtn = document.getElementById('btn-back-drawer');
 
   bg.addEventListener('click', (e) => {
     if (e.target === bg) closeDrawer();
   });
   closeBtn.addEventListener('click', closeDrawer);
+  if (backBtn) {
+    backBtn.addEventListener('click', () => stepBackDrawer());
+  }
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && bg.classList.contains('open')) closeDrawer();
   });
@@ -40,6 +55,56 @@ export function initDrawer(state) {
 
 export function closeDrawer() {
   document.getElementById('drawer-bg').classList.remove('open');
+}
+
+function syncBackButton() {
+  const backBtn = document.getElementById('btn-back-drawer');
+  if (!backBtn) return;
+  const canGoBack = D.mode === 'movs' && D.navStack.length > 0;
+  backBtn.classList.toggle('hidden', !canGoBack);
+}
+
+function snapshotNavState(crumbLabel) {
+  return {
+    crumbLabel,
+    view: D.view,
+    groupBy: D.groupBy,
+    fGrup: D.fGrup,
+    fCat: D.fCat,
+    fConcepte: D.fConcepte,
+    fConcepteLabel: D.fConcepteLabel,
+    fCompte: D.fCompte,
+    fCompteLabel: D.fCompteLabel,
+    fComent: D.fComent
+  };
+}
+
+function restoreNavSnapshot(snap) {
+  D.view = snap.view;
+  D.groupBy = snap.groupBy;
+  D.fGrup = snap.fGrup;
+  D.fCat = snap.fCat;
+  D.fConcepte = snap.fConcepte;
+  D.fConcepteLabel = snap.fConcepteLabel;
+  D.fCompte = snap.fCompte;
+  D.fCompteLabel = snap.fCompteLabel;
+  D.fComent = snap.fComent;
+  D.limit = 60;
+}
+
+function stepBackDrawer() {
+  if (!D.navStack.length) return;
+  const prev = D.navStack.pop();
+  restoreNavSnapshot(prev);
+  renderMovsDrawerBody();
+}
+
+function jumpToStackIndex(idx) {
+  if (idx < 0 || idx >= D.navStack.length) return;
+  const target = D.navStack[idx];
+  D.navStack = D.navStack.slice(0, idx);
+  restoreNavSnapshot(target);
+  renderMovsDrawerBody();
 }
 
 /* ======================== TAULA / TARGETES REUTILITZABLES ======================== */
@@ -81,7 +146,7 @@ export function renderMovementsBlock(list, discreet, sortKey = '', interactiveHe
                 <b>${esc(m.concepte || '—')}</b>
                 ${m.coment ? `<div style="font-size:11.5px;color:var(--muted);">${esc(m.coment)}</div>` : ''}
               </td>
-              <td>${esc(m.icona)} ${esc(m.cat)}</td>
+              <td>${esc(m.icona)} ${esc(m.cat)}${m.unknownCat ? ' <span class="badge warn" title="Categoria no trobada al Diccionari">?</span>' : ''}</td>
               <td>
                 ${m.proj ? `<span class="badge">${esc(m.proj)}</span> ` : ''}
                 ${m.exc ? `<span class="badge warn">${esc(m.exc)}</span>` : ''}
@@ -102,7 +167,7 @@ export function renderMovementsBlock(list, discreet, sortKey = '', interactiveHe
             <div class="mov-c-title">${esc(m.concepte || m.cat)}</div>
             ${m.coment ? `<div class="mov-c-sub">${esc(m.coment)}</div>` : ''}
             <div class="mov-c-tags">
-              <span class="badge">${esc(m.icona)} ${esc(m.cat)}</span>
+              <span class="badge">${esc(m.icona)} ${esc(m.cat)}${m.unknownCat ? ' ?' : ''}</span>
               <span class="badge">${esc(m.proc)} · ${esc(m.ent)}</span>
               ${m.proj ? `<span class="badge">${esc(m.proj)}</span>` : ''}
               ${m.exc ? `<span class="badge warn">${esc(m.exc)}</span>` : ''}
@@ -120,21 +185,57 @@ export function renderMovementsBlock(list, discreet, sortKey = '', interactiveHe
   return tableHtml + cardsHtml;
 }
 
-/* ======================== INSPECTOR DE MOVIMENTS ======================== */
+/* ======================== INSPECTOR MULTINIVELL DE MOVIMENTS ======================== */
+
+function chooseInitialGrouping(list, opts = {}) {
+  if (opts.defaultView === 'movs' || list.length <= 2) {
+    return { view: 'movs', groupBy: opts.defaultGroupBy || 'cat' };
+  }
+  if (opts.defaultGroupBy) {
+    return { view: 'resum', groupBy: opts.defaultGroupBy };
+  }
+  const grups = new Set(list.map(m => m.grup || 'Sense grup'));
+  if (grups.size > 1) return { view: 'resum', groupBy: 'grup' };
+  const cats = new Set(list.map(m => m.cat || 'Sense categoria'));
+  if (cats.size > 1) return { view: 'resum', groupBy: 'cat' };
+  return { view: 'movs', groupBy: 'concepte' };
+}
 
 export function openMovsDrawer(title, ids, opts = {}) {
   if (!S?.model) return;
   const idSet = new Set(ids || []);
   const baseList = S.model.movs.filter(m => idSet.has(m.id));
 
+  const hasPos = baseList.some(m => m.imp > 0.005);
+  const hasNeg = baseList.some(m => m.imp < -0.005);
+  const hasMixedSigns = hasPos && hasNeg;
+  const signMode = (hasMixedSigns && !opts.preserveSign) ? 'exp' : 'all';
+
+  const signFiltered = baseList.filter(m => {
+    if (signMode === 'exp') return m.imp < -0.005;
+    if (signMode === 'inc') return m.imp > 0.005;
+    return true;
+  });
+
+  const initLevel = chooseInitialGrouping(signFiltered, opts);
+
   D = {
     mode: 'movs',
     title,
     baseList,
-    view: opts.defaultView || (baseList.length > 25 ? 'resum' : 'movs'),
-    groupBy: opts.defaultGroupBy || 'grup',
+    hasMixedSigns,
+    signMode,
+    view: initLevel.view,
+    groupBy: initLevel.groupBy,
+    navStack: [],
     fGrup: '',
     fCat: '',
+    fConcepte: '',
+    fConcepteLabel: '',
+    fCompte: '',
+    fCompteLabel: '',
+    fComent: '',
+    showMoreFilters: false,
     fProc: '',
     fProj: '',
     fExc: '',
@@ -149,17 +250,37 @@ export function openMovsDrawer(title, ids, opts = {}) {
   document.getElementById('drawer-bg').classList.add('open');
 }
 
-function getFilteredDrawerMovs() {
+function matchesUserSubfilters(m) {
+  if (D.fProc && m.proc !== D.fProc) return false;
+  if (D.fProj && (m.proj || '(Sense projecte)') !== D.fProj) return false;
+  if (D.fExc && (m.exc || 'Operatiu') !== D.fExc) return false;
   const qNorm = D.q.trim().toLowerCase();
+  if (qNorm) {
+    const hay = `${m.concepte} ${m.coment} ${m.ent} ${m.cat} ${m.grup} ${m.proj}`.toLowerCase();
+    if (!hay.includes(qNorm)) return false;
+  }
+  return true;
+}
+
+function matchesDrillPath(m) {
+  if (D.fGrup && (m.grup || 'Sense grup') !== D.fGrup) return false;
+  if (D.fCat && m.cat !== D.fCat) return false;
+  if (D.fConcepte) {
+    const cKey = normKey((m.concepte || '').trim() || '(Sense concepte)');
+    if (cKey !== D.fConcepte) return false;
+  }
+  if (D.fCompte && `${m.proc}||${m.ent}` !== D.fCompte) return false;
+  if (D.fComent && (m.coment || m.proj || '(Sense comentari)') !== D.fComent) return false;
+  return true;
+}
+
+function getFilteredDrawerMovs(ignoreSign = false) {
   const filtered = D.baseList.filter(m => {
-    if (D.fGrup && m.grup !== D.fGrup) return false;
-    if (D.fCat && m.cat !== D.fCat) return false;
-    if (D.fProc && m.proc !== D.fProc) return false;
-    if (D.fProj && (m.proj || '(Sense projecte)') !== D.fProj) return false;
-    if (D.fExc && (m.exc || 'Operatiu') !== D.fExc) return false;
-    if (qNorm) {
-      const hay = `${m.concepte} ${m.coment} ${m.ent} ${m.cat} ${m.proj}`.toLowerCase();
-      if (!hay.includes(qNorm)) return false;
+    if (!matchesDrillPath(m)) return false;
+    if (!matchesUserSubfilters(m)) return false;
+    if (!ignoreSign) {
+      if (D.signMode === 'exp' && m.imp >= -0.005) return false;
+      if (D.signMode === 'inc' && m.imp <= 0.005) return false;
     }
     return true;
   });
@@ -182,61 +303,245 @@ function getFilteredDrawerMovs() {
   return filtered;
 }
 
+function buildSummaryBuckets(list) {
+  const buckets = {};
+
+  list.forEach(m => {
+    let id = '';
+    let label = '';
+    let icon = '';
+
+    if (D.groupBy === 'grup') {
+      id = m.grup || 'Sense grup';
+      icon = getLevelIcon(S.model, 'grup', id);
+      label = id;
+    } else if (D.groupBy === 'cat') {
+      id = m.cat || 'Sense categoria';
+      icon = m.icona || getLevelIcon(S.model, 'cat', id);
+      label = id;
+    } else if (D.groupBy === 'concepte') {
+      const raw = (m.concepte || '').trim() || '(Sense concepte)';
+      id = normKey(raw);
+      icon = '🏪';
+      label = raw;
+    } else if (D.groupBy === 'compte') {
+      id = `${m.proc}||${m.ent}`;
+      icon = S.model.entMap?.[id]?.icona || '🏦';
+      label = `${m.proc} · ${m.ent}`;
+    } else {
+      id = m.coment || m.proj || '(Sense comentari)';
+      icon = '💬';
+      label = id;
+    }
+
+    if (!buckets[id]) {
+      buckets[id] = { id, label, icon, count: 0, net: 0, labelCounts: {} };
+    }
+    buckets[id].count++;
+    buckets[id].net += m.imp;
+    buckets[id].labelCounts[label] = (buckets[id].labelCounts[label] || 0) + 1;
+  });
+
+  const rows = Object.values(buckets).map(b => {
+    if (D.groupBy === 'concepte') {
+      let bestLbl = b.label;
+      let bestCnt = -1;
+      Object.entries(b.labelCounts).forEach(([lbl, cnt]) => {
+        if (cnt > bestCnt) { bestCnt = cnt; bestLbl = lbl; }
+      });
+      b.label = bestLbl;
+    }
+    return b;
+  });
+
+  rows.sort((a, b) => Math.abs(b.net) - Math.abs(a.net));
+  return rows;
+}
+
+function getCurrentFocusLabel() {
+  if (D.fComent) return `💬 ${D.fComent}`;
+  if (D.fCompteLabel) return `🏦 ${D.fCompteLabel}`;
+  if (D.fConcepteLabel) return `🏪 ${D.fConcepteLabel}`;
+  if (D.fCat) return `${getLevelIcon(S.model, 'cat', D.fCat)} ${D.fCat}`;
+  if (D.fGrup) return `${getLevelIcon(S.model, 'grup', D.fGrup)} ${D.fGrup}`;
+  return 'Inici';
+}
+
+function renderBreadcrumbsHtml() {
+  if (!D.navStack.length) return '';
+  const crumbs = D.navStack.map((snap, idx) =>
+    `<button type="button" class="crumb-btn" data-crumb-idx="${idx}">${esc(snap.crumbLabel)}</button>`
+  );
+  crumbs.push(`<span class="crumb-curr">${esc(getCurrentFocusLabel())}</span>`);
+  return `
+    <div class="drw-breadcrumbs">
+      <button type="button" class="btn-back-inline" id="drw-inline-back" title="Torna al nivell anterior">← Enrere</button>
+      <div class="crumb-trail">${crumbs.join('<span class="crumb-sep">›</span>')}</div>
+    </div>
+  `;
+}
+
 function renderMovsDrawerBody() {
+  syncBackButton();
   const container = document.getElementById('drawer-body');
-  const list = getFilteredDrawerMovs();
   const disc = S.discreet;
 
-  let sumPos = 0, sumNeg = 0;
-  list.forEach(m => {
-    if (m.imp >= 0) sumPos += m.imp;
-    else sumNeg += m.imp;
+  const allSignList = getFilteredDrawerMovs(true);
+  let allPos = 0, allNeg = 0;
+  allSignList.forEach(m => {
+    if (m.imp >= 0) allPos += m.imp;
+    else allNeg += m.imp;
   });
-  const net = sumPos + sumNeg;
+  const allNet = allPos + allNeg;
 
-  const hasActiveFilters = Boolean(D.fGrup || D.fCat || D.fProc || D.fProj || D.fExc || D.q.trim());
+  const list = getFilteredDrawerMovs(false);
 
-  // Capçalera estadística viva
-  let html = `
-    <div class="drw-stats">
-      <div class="drw-stat">
-        <div class="drw-stat-lbl">Entrades (+)</div>
-        <div class="drw-stat-val pos">${fmtEur(sumPos, 2, disc)}</div>
-      </div>
-      <div class="drw-stat">
-        <div class="drw-stat-lbl">Sortides (-)</div>
-        <div class="drw-stat-val neg">${fmtEur(sumNeg, 2, disc)}</div>
-      </div>
-      <div class="drw-stat">
-        <div class="drw-stat-lbl">Balanç Net</div>
-        <div class="drw-stat-val ${net >= 0 ? 'pos' : 'neg'}">${fmtEur(net, 2, disc)}</div>
-      </div>
-      <div class="drw-stat">
-        <div class="drw-stat-lbl">Moviments</div>
-        <div class="drw-stat-val">${list.length}${list.length !== D.baseList.length ? ` / ${D.baseList.length}` : ''}</div>
-      </div>
-    </div>
+  const activeSecCount = [D.fProc, D.fProj, D.fExc].filter(Boolean).length;
+  const hasUserFilters = Boolean(activeSecCount > 0 || D.q.trim());
 
+  let html = '';
+
+  // 1. Commutador Despeses / Ingressos / Tot quan el conjunt barreja signes
+  if (D.hasMixedSigns) {
+    html += `
+      <div class="seg-pills drw-sign-bar">
+        <button type="button" class="seg-btn ${D.signMode === 'exp' ? 'active' : ''}" data-drw-sign="exp">
+          💸 Despeses (${fmtEur(Math.abs(allNeg), 0, disc)})
+        </button>
+        <button type="button" class="seg-btn ${D.signMode === 'inc' ? 'active' : ''}" data-drw-sign="inc">
+          💰 Ingressos (${fmtEur(allPos, 0, disc)})
+        </button>
+        <button type="button" class="seg-btn ${D.signMode === 'all' ? 'active' : ''}" data-drw-sign="all">
+          ⚖️ Tot (${fmtEur(allNet, 0, disc)})
+        </button>
+      </div>
+    `;
+  }
+
+  // 2. Franja resum numèrica adaptada al focus actiu
+  if (D.signMode === 'exp') {
+    const expTot = list.reduce((s, m) => s + Math.abs(m.imp), 0);
+    const avgMov = list.length ? expTot / list.length : 0;
+    html += `
+      <div class="drw-stats drw-stats-3">
+        <div class="drw-stat">
+          <div class="drw-stat-lbl">Despesa seleccionada</div>
+          <div class="drw-stat-val neg">${fmtEur(expTot, 2, disc)}</div>
+        </div>
+        <div class="drw-stat">
+          <div class="drw-stat-lbl">Mitjana / apunt</div>
+          <div class="drw-stat-val">${fmtEur(avgMov, 2, disc)}</div>
+        </div>
+        <div class="drw-stat">
+          <div class="drw-stat-lbl">Moviments</div>
+          <div class="drw-stat-val">${list.length}</div>
+        </div>
+      </div>
+    `;
+  } else if (D.signMode === 'inc') {
+    const incTot = list.reduce((s, m) => s + m.imp, 0);
+    const avgMov = list.length ? incTot / list.length : 0;
+    html += `
+      <div class="drw-stats drw-stats-3">
+        <div class="drw-stat">
+          <div class="drw-stat-lbl">Ingrés seleccionat</div>
+          <div class="drw-stat-val pos">${fmtEur(incTot, 2, disc)}</div>
+        </div>
+        <div class="drw-stat">
+          <div class="drw-stat-lbl">Mitjana / apunt</div>
+          <div class="drw-stat-val">${fmtEur(avgMov, 2, disc)}</div>
+        </div>
+        <div class="drw-stat">
+          <div class="drw-stat-lbl">Moviments</div>
+          <div class="drw-stat-val">${list.length}</div>
+        </div>
+      </div>
+    `;
+  } else {
+    let sumPos = 0, sumNeg = 0;
+    list.forEach(m => { if (m.imp >= 0) sumPos += m.imp; else sumNeg += m.imp; });
+    const net = sumPos + sumNeg;
+    html += `
+      <div class="drw-stats">
+        <div class="drw-stat">
+          <div class="drw-stat-lbl">Entrades (+)</div>
+          <div class="drw-stat-val pos">${fmtEur(sumPos, 2, disc)}</div>
+        </div>
+        <div class="drw-stat">
+          <div class="drw-stat-lbl">Sortides (-)</div>
+          <div class="drw-stat-val neg">${fmtEur(sumNeg, 2, disc)}</div>
+        </div>
+        <div class="drw-stat">
+          <div class="drw-stat-lbl">Balanç Net</div>
+          <div class="drw-stat-val ${net >= 0 ? 'pos' : 'neg'}">${fmtEur(net, 2, disc)}</div>
+        </div>
+        <div class="drw-stat">
+          <div class="drw-stat-lbl">Moviments</div>
+          <div class="drw-stat-val">${list.length}</div>
+        </div>
+      </div>
+    `;
+  }
+
+  // 3. Fil d'Ariadna (Breadcrumbs) per tornar fàcilment al pas anterior
+  html += renderBreadcrumbsHtml();
+
+  // 4. Barra unificada de vista + cerca + filtres
+  const procs = [...new Set(D.baseList.map(m => m.proc))].filter(Boolean).sort();
+  const projs = [...new Set(D.baseList.map(m => m.proj || '(Sense projecte)'))].sort();
+  const hasRealProj = D.baseList.some(m => Boolean(m.proj));
+  const excs = [...new Set(D.baseList.map(m => m.exc || 'Operatiu'))].sort();
+  const canFilterMore = procs.length > 1 || (hasRealProj && projs.length > 1) || excs.length > 1;
+
+  html += `
     <div class="drw-toolbar">
       <div class="seg-pills">
-        <button type="button" class="seg-btn ${D.view === 'resum' ? 'active' : ''}" data-drw-view="resum">📊 Resum agrupat</button>
+        <button type="button" class="seg-btn ${D.view === 'resum' ? 'active' : ''}" data-drw-view="resum">📊 Resum</button>
         <button type="button" class="seg-btn ${D.view === 'movs' ? 'active' : ''}" data-drw-view="movs">📋 Moviments (${list.length})</button>
       </div>
-      ${hasActiveFilters ? `<button type="button" class="btn-soft" id="drw-clear-filters">✕ Neteja filtres</button>` : ''}
+      <div class="drw-search-row">
+        <input type="text" id="drw-q" class="drw-search-inp" value="${esc(D.q)}" placeholder="🔍 Cerca...">
+        ${canFilterMore ? `
+          <button type="button" id="drw-toggle-filters" class="btn-soft ${(D.showMoreFilters || activeSecCount > 0) ? 'active-filter-btn' : ''}">
+            Filtres${activeSecCount > 0 ? ` (${activeSecCount})` : ''} ▾
+          </button>
+        ` : ''}
+      </div>
     </div>
   `;
 
-  if (hasActiveFilters) {
+  if (canFilterMore && (D.showMoreFilters || activeSecCount > 0)) {
+    html += `
+      <div class="drw-filters">
+        ${procs.length > 1 ? `
+          <select id="drw-proc">
+            <option value="">Tots els Diaris</option>
+            ${procs.map(p => `<option value="${esc(p)}" ${D.fProc === p ? 'selected' : ''}>Diari: ${esc(p)}</option>`).join('')}
+          </select>` : ''}
+        ${hasRealProj && projs.length > 1 ? `
+          <select id="drw-proj">
+            <option value="">Tots els Projectes</option>
+            ${projs.map(p => `<option value="${esc(p)}" ${D.fProj === p ? 'selected' : ''}>Proj: ${esc(p)}</option>`).join('')}
+          </select>` : ''}
+        ${excs.length > 1 ? `
+          <select id="drw-exc">
+            <option value="">Totes Excepcions</option>
+            ${excs.map(x => `<option value="${esc(x)}" ${D.fExc === x ? 'selected' : ''}>Exc: ${esc(x)}</option>`).join('')}
+          </select>` : ''}
+      </div>
+    `;
+  }
+
+  if (hasUserFilters) {
     const chips = [];
-    if (D.fGrup) chips.push(`<span class="pill">Grup: <b>${esc(D.fGrup)}</b></span>`);
-    if (D.fCat) chips.push(`<span class="pill">Cat: <b>${esc(D.fCat)}</b></span>`);
-    if (D.fProc) chips.push(`<span class="pill">Diari: <b>${esc(D.fProc)}</b></span>`);
-    if (D.fProj) chips.push(`<span class="pill">Proj: <b>${esc(D.fProj)}</b></span>`);
-    if (D.fExc) chips.push(`<span class="pill">Exc: <b>${esc(D.fExc)}</b></span>`);
-    if (D.q) chips.push(`<span class="pill">Cerca: <b>${esc(D.q)}</b></span>`);
+    if (D.fProc) chips.push(`<button type="button" class="pill clickable" data-clear-f="fProc">Diari: <b>${esc(D.fProc)}</b> ✕</button>`);
+    if (D.fProj) chips.push(`<button type="button" class="pill clickable" data-clear-f="fProj">Proj: <b>${esc(D.fProj)}</b> ✕</button>`);
+    if (D.fExc) chips.push(`<button type="button" class="pill clickable" data-clear-f="fExc">Exc: <b>${esc(D.fExc)}</b> ✕</button>`);
+    if (D.q.trim()) chips.push(`<button type="button" class="pill clickable" data-clear-f="q">Cerca: <b>${esc(D.q)}</b> ✕</button>`);
     html += `<div style="display:flex;flex-wrap:wrap;gap:5px;">${chips.join('')}</div>`;
   }
 
+  // 5. Contingut principal: Resum agrupat multinivell o Detall de moviments
   if (D.view === 'resum') {
     html += renderDrawerSummaryView(list, disc);
   } else {
@@ -244,104 +549,85 @@ function renderMovsDrawerBody() {
   }
 
   container.innerHTML = html;
-  bindDrawerEvents(container);
+  bindDrawerEvents(container, list);
 }
 
 function renderDrawerSummaryView(list, disc) {
-  const buckets = {};
-  let totalAbs = 0;
-
-  list.forEach(m => {
-    let key = '';
-    if (D.groupBy === 'grup') key = m.grup || 'Sense grup';
-    else if (D.groupBy === 'cat') key = `${m.icona ? m.icona + ' ' : ''}${m.cat}`;
-    else if (D.groupBy === 'compte') key = `${m.proc} · ${m.ent}`;
-    else key = m.coment || m.proj || '(Sense comentari)';
-
-    const rawVal = D.groupBy === 'cat' ? m.cat : (D.groupBy === 'compte' ? m.proc : key);
-    if (!buckets[key]) buckets[key] = { key, filterVal: rawVal, count: 0, net: 0 };
-    buckets[key].count++;
-    buckets[key].net += m.imp;
-  });
-
-  const rows = Object.values(buckets).sort((a, b) => Math.abs(b.net) - Math.abs(a.net));
-  rows.forEach(r => { totalAbs += Math.abs(r.net); });
+  const rows = buildSummaryBuckets(list);
+  const totalAbs = rows.reduce((s, r) => s + Math.abs(r.net), 0);
   const maxAbs = rows[0] ? Math.abs(rows[0].net) : 1;
 
+  const groupAxes = [
+    ['grup', '📁 Grup'],
+    ['cat', '🏷️ Categoria'],
+    ['concepte', '🏪 Concepte'],
+    ['compte', '🏦 Compte'],
+    ['coment', '💬 Comentari']
+  ];
+
+  const nextHint = D.groupBy === 'grup'
+    ? 'Toca un grup per veure’n les categories:'
+    : (D.groupBy === 'cat' ? 'Toca una categoria per veure’n els moviments:' : 'Toca una fila per veure’n els moviments:');
+
   return `
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-      <span class="kpi-lbl">Toca qualsevol fila per filtrar-ne els moviments:</span>
-      <select id="drw-groupby" class="sel-sm">
-        <option value="grup" ${D.groupBy === 'grup' ? 'selected' : ''}>Agrupa per Grup</option>
-        <option value="cat" ${D.groupBy === 'cat' ? 'selected' : ''}>Agrupa per Categoria</option>
-        <option value="compte" ${D.groupBy === 'compte' ? 'selected' : ''}>Agrupa per Compte / Diari</option>
-        <option value="coment" ${D.groupBy === 'coment' ? 'selected' : ''}>Agrupa per Comentari / Viatge</option>
-      </select>
+    <div class="drw-group-bar">
+      <div class="seg-pills seg-wrap">
+        ${groupAxes.map(([val, lbl]) => `
+          <button type="button" class="seg-btn ${D.groupBy === val ? 'active' : ''}" data-drw-gaxis="${val}">${lbl}</button>
+        `).join('')}
+      </div>
+      <span class="kpi-lbl">${nextHint}</span>
     </div>
     <div>
       ${rows.map((r, idx) => {
-        const wPct = maxAbs > 0 ? Math.max(2, Math.round((Math.abs(r.net) / maxAbs) * 100)) : 0;
-        const sharePct = totalAbs > 0 ? ((Math.abs(r.net) / totalAbs) * 100).toFixed(1).replace('.', ',') + '%' : '0%';
+        const absVal = Math.abs(r.net);
+        const wPct = maxAbs > 0 ? Math.max(2, Math.round((absVal / maxAbs) * 100)) : 0;
+        const sharePct = totalAbs > 0 ? ((absVal / totalAbs) * 100).toFixed(1).replace('.', ',') + '%' : '0%';
+        const showPositiveMag = D.signMode === 'exp' || D.signMode === 'inc';
+        const displayNum = showPositiveMag ? absVal : r.net;
+        const amtClass = D.signMode === 'inc' ? 'pos' : (D.signMode === 'exp' ? '' : (r.net >= 0 ? 'pos' : 'neg'));
+        const barColor = (D.signMode === 'inc' || (D.signMode === 'all' && r.net >= 0)) ? 'var(--green)' : 'var(--accent)';
+
         return `
           <div class="sum-row" data-sum-idx="${idx}">
             <div class="sum-row-top">
-              <span style="font-weight:700;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">
-                ${esc(r.key)} <span style="font-weight:500;color:var(--muted);font-size:11.5px;">(${r.count} · ${sharePct})</span>
+              <span class="sum-row-title">
+                <span>${esc(r.icon)}</span>
+                <b>${esc(r.label)}</b>
+                <span class="sum-row-meta">${r.count} ${r.count === 1 ? 'apunt' : 'apunts'}</span>
               </span>
-              <span class="${r.net >= 0 ? 'pos' : 'neg'}" style="font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap;">
-                ${fmtEur(r.net, 2, disc)}
+              <span class="sum-row-right">
+                <span class="badge">${sharePct}</span>
+                <span class="${amtClass}" style="font-weight:800;font-variant-numeric:tabular-nums;">
+                  ${fmtEur(displayNum, 2, disc)}
+                </span>
+                <span class="sum-chevron">›</span>
               </span>
             </div>
-            <div class="prog-wrap" style="height:6px;margin-top:5px;">
-              <div class="prog-bar" style="width:${wPct}%;background:${r.net >= 0 ? 'var(--green)' : 'var(--accent)'}"></div>
+            <div class="prog-wrap" style="height:6px;margin-top:6px;">
+              <div class="prog-bar" style="width:${wPct}%;background:${barColor}"></div>
             </div>
           </div>
         `;
-      }).join('') || '<div class="kpi-lbl">Cap dada per agrupar.</div>'}
+      }).join('') || '<div class="kpi-lbl" style="padding:12px 2px;">Cap moviment per agrupar amb els filtres actuals.</div>'}
     </div>
   `;
 }
 
 function renderDrawerMovementsView(list, disc) {
-  const procs = [...new Set(D.baseList.map(m => m.proc))].filter(Boolean).sort();
-  const cats = [...new Set(D.baseList.map(m => m.cat))].filter(Boolean).sort((a, b) => a.localeCompare(b, 'ca'));
-  const projs = [...new Set(D.baseList.map(m => m.proj || '(Sense projecte)'))].sort();
-  const hasRealProj = D.baseList.some(m => Boolean(m.proj));
-  const excs = [...new Set(D.baseList.map(m => m.exc || 'Operatiu'))].sort();
-
   const slice = list.slice(0, D.limit);
   const rem = list.length - slice.length;
 
   return `
-    <div class="drw-filters">
-      <input type="text" id="drw-q" value="${esc(D.q)}" placeholder="Cerca concepte, comentari...">
-      ${cats.length > 1 ? `
-        <select id="drw-cat">
-          <option value="">Totes Categories (${cats.length})</option>
-          ${cats.map(c => `<option value="${esc(c)}" ${D.fCat === c ? 'selected' : ''}>${esc(c)}</option>`).join('')}
-        </select>` : ''}
-      ${procs.length > 1 ? `
-        <select id="drw-proc">
-          <option value="">Tots els Diaris</option>
-          ${procs.map(p => `<option value="${esc(p)}" ${D.fProc === p ? 'selected' : ''}>${esc(p)}</option>`).join('')}
-        </select>` : ''}
-      ${hasRealProj && projs.length > 1 ? `
-        <select id="drw-proj">
-          <option value="">Tots Projectes</option>
-          ${projs.map(p => `<option value="${esc(p)}" ${D.fProj === p ? 'selected' : ''}>${esc(p)}</option>`).join('')}
-        </select>` : ''}
-      ${excs.length > 1 ? `
-        <select id="drw-exc">
-          <option value="">Totes Excepcions</option>
-          ${excs.map(x => `<option value="${esc(x)}" ${D.fExc === x ? 'selected' : ''}>${esc(x)}</option>`).join('')}
-        </select>` : ''}
-      <select id="drw-sort" title="Ordenació">
-        <option value="date_desc" ${D.sort === 'date_desc' ? 'selected' : ''}>Data (més recent)</option>
-        <option value="date_asc" ${D.sort === 'date_asc' ? 'selected' : ''}>Data (més antic)</option>
-        <option value="imp_abs" ${D.sort === 'imp_abs' ? 'selected' : ''}>Import (més gran)</option>
-        <option value="imp_asc" ${D.sort === 'imp_asc' ? 'selected' : ''}>Import (més petit)</option>
-        <option value="cat_asc" ${D.sort === 'cat_asc' ? 'selected' : ''}>Categoria (A–Z)</option>
-        <option value="conc_asc" ${D.sort === 'conc_asc' ? 'selected' : ''}>Concepte (A–Z)</option>
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+      <button type="button" class="btn-soft" id="drw-group-by-concept">🏪 Agrupa aquests moviments per Concepte</button>
+      <select id="drw-sort" class="sel-sm" title="Ordenació">
+        <option value="date_desc" ${D.sort === 'date_desc' ? 'selected' : ''}>Ord: Data (més recent)</option>
+        <option value="date_asc" ${D.sort === 'date_asc' ? 'selected' : ''}>Ord: Data (més antic)</option>
+        <option value="imp_abs" ${D.sort === 'imp_abs' ? 'selected' : ''}>Ord: Import (més gran)</option>
+        <option value="imp_asc" ${D.sort === 'imp_asc' ? 'selected' : ''}>Ord: Import (més petit)</option>
+        <option value="cat_asc" ${D.sort === 'cat_asc' ? 'selected' : ''}>Ord: Categoria (A–Z)</option>
+        <option value="conc_asc" ${D.sort === 'conc_asc' ? 'selected' : ''}>Ord: Concepte (A–Z)</option>
       </select>
     </div>
 
@@ -351,64 +637,110 @@ function renderDrawerMovementsView(list, disc) {
   `;
 }
 
-function bindDrawerEvents(container) {
-  container.querySelectorAll('[data-drw-view]').forEach(btn => {
+function bindDrawerEvents(container, currentList) {
+  // Commutador de signe (Despeses / Ingressos / Tot)
+  container.querySelectorAll('[data-drw-sign]').forEach(btn => {
     btn.addEventListener('click', () => {
-      D.view = btn.dataset.drwView;
+      const nextSign = btn.dataset.drwSign;
+      if (D.signMode === nextSign) return;
+      D.signMode = nextSign;
+      D.navStack = [];
+      D.fGrup = ''; D.fCat = ''; D.fConcepte = ''; D.fConcepteLabel = '';
+      D.fCompte = ''; D.fCompteLabel = ''; D.fComent = '';
+      const nextList = getFilteredDrawerMovs(false);
+      const initLvl = chooseInitialGrouping(nextList);
+      D.view = initLvl.view;
+      D.groupBy = initLvl.groupBy;
+      D.limit = 60;
       renderMovsDrawerBody();
     });
   });
 
-  const btnClear = container.querySelector('#drw-clear-filters');
-  if (btnClear) {
-    btnClear.addEventListener('click', () => {
-      D.fGrup = ''; D.fCat = ''; D.fProc = ''; D.fProj = ''; D.fExc = ''; D.q = ''; D.limit = 60;
+  // Commutador Resum / Moviments
+  container.querySelectorAll('[data-drw-view]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const targetView = btn.dataset.drwView;
+      if (D.view === targetView) return;
+      D.view = targetView;
       renderMovsDrawerBody();
     });
-  }
+  });
 
-  const selGroup = container.querySelector('#drw-groupby');
-  if (selGroup) {
-    selGroup.addEventListener('change', (e) => {
-      D.groupBy = e.target.value;
+  // Navegació Enrere i Breadcrumbs
+  container.querySelector('#drw-inline-back')?.addEventListener('click', () => stepBackDrawer());
+  container.querySelectorAll('[data-crumb-idx]').forEach(btn => {
+    btn.addEventListener('click', () => jumpToStackIndex(Number(btn.dataset.crumbIdx)));
+  });
+
+  // Selector ràpid d'eix d'agrupació
+  container.querySelectorAll('[data-drw-gaxis]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      D.groupBy = btn.dataset.drwGaxis;
       renderMovsDrawerBody();
     });
-  }
+  });
 
-  // Clic en una fila de Resum -> aplica filtre i salta a Moviments
+  // Botó des de Moviments per agrupar per Concepte
+  container.querySelector('#drw-group-by-concept')?.addEventListener('click', () => {
+    D.navStack.push(snapshotNavState(getCurrentFocusLabel()));
+    D.view = 'resum';
+    D.groupBy = 'concepte';
+    renderMovsDrawerBody();
+  });
+
+  // Clic en una fila de Resum -> avança un esglaó (Grup -> Categoria -> Moviments)
   const sumRows = container.querySelectorAll('[data-sum-idx]');
   if (sumRows.length) {
-    const list = getFilteredDrawerMovs();
-    const buckets = {};
-    list.forEach(m => {
-      let key = '';
-      if (D.groupBy === 'grup') key = m.grup || 'Sense grup';
-      else if (D.groupBy === 'cat') key = `${m.icona ? m.icona + ' ' : ''}${m.cat}`;
-      else if (D.groupBy === 'compte') key = `${m.proc} · ${m.ent}`;
-      else key = m.coment || m.proj || '(Sense comentari)';
-      if (!buckets[key]) buckets[key] = { key, sample: m };
-      buckets[key].net = (buckets[key].net || 0) + m.imp;
-    });
-    const ordered = Object.values(buckets).sort((a, b) => Math.abs(b.net) - Math.abs(a.net));
-
+    const ordered = buildSummaryBuckets(currentList);
     sumRows.forEach(el => {
       el.addEventListener('click', () => {
         const item = ordered[Number(el.dataset.sumIdx)];
         if (!item) return;
-        if (D.groupBy === 'grup') D.fGrup = item.sample.grup || 'Sense grup';
-        else if (D.groupBy === 'cat') D.fCat = item.sample.cat;
-        else if (D.groupBy === 'compte') { D.fProc = item.sample.proc; D.q = item.sample.ent; }
-        else {
-          if (item.sample.coment) D.q = item.sample.coment;
-          else if (item.sample.proj) D.fProj = item.sample.proj;
+
+        D.navStack.push(snapshotNavState(getCurrentFocusLabel()));
+
+        if (D.groupBy === 'grup') {
+          D.fGrup = item.id;
+          D.view = 'resum';
+          D.groupBy = 'cat';
+        } else if (D.groupBy === 'cat') {
+          D.fCat = item.id;
+          D.view = 'movs';
+        } else if (D.groupBy === 'concepte') {
+          D.fConcepte = item.id;
+          D.fConcepteLabel = item.label;
+          D.view = 'movs';
+        } else if (D.groupBy === 'compte') {
+          D.fCompte = item.id;
+          D.fCompteLabel = item.label;
+          D.view = 'movs';
+        } else {
+          D.fComent = item.id;
+          D.view = 'movs';
         }
         D.limit = 60;
-        D.view = 'movs';
         renderMovsDrawerBody();
       });
     });
   }
 
+  // Toggle panell de subfiltres
+  container.querySelector('#drw-toggle-filters')?.addEventListener('click', () => {
+    D.showMoreFilters = !D.showMoreFilters;
+    renderMovsDrawerBody();
+  });
+
+  // Neteja individual de xips de subfiltre
+  container.querySelectorAll('[data-clear-f]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const prop = btn.dataset.clearF;
+      D[prop] = '';
+      D.limit = 60;
+      renderMovsDrawerBody();
+    });
+  });
+
+  // Cerca en temps real preservant el cursor
   const inpQ = container.querySelector('#drw-q');
   if (inpQ) {
     inpQ.addEventListener('input', (e) => {
@@ -434,7 +766,6 @@ function bindDrawerEvents(container) {
       });
     }
   };
-  bindSel('#drw-cat', 'fCat');
   bindSel('#drw-proc', 'fProc');
   bindSel('#drw-proj', 'fProj');
   bindSel('#drw-exc', 'fExc');
@@ -466,7 +797,9 @@ function bindDrawerEvents(container) {
 export function openConciliacioDrawer(showZero = false) {
   if (!S?.model) return;
   D.mode = 'conc';
+  D.navStack = [];
   D.showZeroConc = showZero;
+  syncBackButton();
   document.getElementById('drawer-title').textContent = '⚖️ Control de Conciliació de Traspassos';
   renderConciliacioBody();
   document.getElementById('drawer-bg').classList.add('open');
@@ -560,11 +893,11 @@ function renderConciliacioBody() {
       const k = td.dataset.concK;
       const colLabel = conc.columns.find(c => c.key === k)?.label || k;
       if (y === 'ALL') {
-        openMovsDrawer(`Conciliació Total: ${colLabel}`, conc.colIds[k] || []);
+        openMovsDrawer(`Conciliació Total: ${colLabel}`, conc.colIds[k] || [], { preserveSign: true });
       } else {
         const cell = conc.byYear[Number(y)]?.[k];
         if (cell?.ids?.length) {
-          openMovsDrawer(`Conciliació ${y}: ${colLabel}`, cell.ids);
+          openMovsDrawer(`Conciliació ${y}: ${colLabel}`, cell.ids, { preserveSign: true });
         }
       }
     });

@@ -1,5 +1,5 @@
 /**
- * FINANCES FAMILIARS v0.2 — js/tab-pressupost.js
+ * FINANCES FAMILIARS v0.3 — js/tab-pressupost.js
  * Pestanya 2 (Pressupost): Sempre a escala global familiar ('Tots').
  * Corbes de despesa en pendent negatiu (0 € -> -€), taules mensuals/bosses i lupa transversal de Projectes.
  */

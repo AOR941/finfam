@@ -1,5 +1,5 @@
 /**
- * FINANCES FAMILIARS v0.2 — js/engine.js
+ * FINANCES FAMILIARS v0.3 — js/engine.js
  * Motor financer pur (zero manipulació del DOM i zero regles ni noms "hardcoded").
  * Tot el comportament es governa des de les 5 taules del Nucli.
  */
@@ -32,7 +32,6 @@ export function toNum(v) {
   if (v === null || v === undefined || v === '') return 0;
   const s = String(v).trim().replace(/[€\s]/g, '');
   if (!s) return 0;
-  // Si porta coma decimal estil europeu (ex: 1.234,56 o -45,20)
   const normalized = s.includes(',') ? s.replace(/\./g, '').replace(',', '.') : s;
   const n = parseFloat(normalized);
   return Number.isFinite(n) ? n : 0;
@@ -77,7 +76,6 @@ export function esc(s) {
 export function fmtEur(n, dec = 0, discreet = false) {
   if (discreet) return '•••• €';
   const val = Number.isFinite(n) ? n : 0;
-  // Evita "-0 €"
   const clean = Math.abs(val) < (dec === 0 ? 0.5 : 0.005) ? 0 : val;
   return clean.toLocaleString('ca-ES', {
     minimumFractionDigits: dec,
@@ -148,7 +146,7 @@ function parsePressupost(rows) {
     const row = rows[r];
     if (!row) continue;
     const yr = parseInt(row[iAny], 10);
-    if (isNaN(yr) || yr < 2000 || yr > 2100) continue; // Ignora files de totals inferiors
+    if (isNaN(yr) || yr < 2000 || yr > 2100) continue;
     const grup = String(row[iGrup] ?? '').trim();
     if (!grup) continue;
     const mod = String(row[iMod] ?? '').trim();
@@ -185,6 +183,9 @@ export function buildModel(rawPayload) {
   const knownGrups = new Set();
   const tipusOrder = [];
   const seenTipus = new Set();
+  const catIconMap = {};
+  const grupIconVotes = {};
+  const areaIconVotes = {};
 
   diccionari.forEach(d => {
     if (!d.categoria) return;
@@ -194,12 +195,41 @@ export function buildModel(rawPayload) {
       seenTipus.add(d.tipus);
       tipusOrder.push(d.tipus);
     }
+    if (d.icona) {
+      catIconMap[d.categoria] = d.icona;
+      const weight = d.activa !== false ? 2 : 1;
+      if (d.grup) {
+        if (!grupIconVotes[d.grup]) grupIconVotes[d.grup] = {};
+        grupIconVotes[d.grup][d.icona] = (grupIconVotes[d.grup][d.icona] || 0) + weight;
+      }
+      if (d.area) {
+        if (!areaIconVotes[d.area]) areaIconVotes[d.area] = {};
+        areaIconVotes[d.area][d.icona] = (areaIconVotes[d.area][d.icona] || 0) + weight;
+      }
+    }
   });
+
+  const pickTopIcon = (votesMap) => {
+    const out = {};
+    Object.entries(votesMap).forEach(([k, counts]) => {
+      let best = '';
+      let bestScore = -1;
+      Object.entries(counts).forEach(([ico, sc]) => {
+        if (sc > bestScore) { bestScore = sc; best = ico; }
+      });
+      if (best) out[k] = best;
+    });
+    return out;
+  };
+
+  const grupIconMap = pickTopIcon(grupIconVotes);
+  const areaIconMap = pickTopIcon(areaIconVotes);
 
   const entMap = {};
   const pontEntities = [];
   const procFromEnt = [];
   const seenProc = new Set();
+  const activeDiarySet = new Set();
 
   entitats.forEach(e => {
     if (!e.procedencia || !e.entitat) return;
@@ -207,6 +237,8 @@ export function buildModel(rawPayload) {
     entMap[key] = e;
     if (normKey(e.rol) === 'pont') {
       pontEntities.push(e);
+    } else if (e.activa !== false) {
+      activeDiarySet.add(e.procedencia);
     }
     if (!seenProc.has(e.procedencia)) {
       seenProc.add(e.procedencia);
@@ -219,7 +251,6 @@ export function buildModel(rawPayload) {
     if (p.projecte) projMap[p.projecte] = p;
   });
 
-  // Parseig i enriquiment dels moviments de Vista Global
   const movRows = ranges.Moviments || [];
   const movHeaders = (movRows[0] || []).map(normKey);
   const findCol = (aliases) => {
@@ -270,6 +301,7 @@ export function buildModel(rawPayload) {
       procFromEnt.push(proc);
     }
 
+    const isKnownCat = Boolean(rawCat && dictMap[rawCat]);
     const dOrig = dictMap[rawCat] || {};
     const vigName = dOrig['categoria vigencia'] || rawCat || 'Sense categoria';
     const dVig = dictMap[vigName] || dOrig;
@@ -283,6 +315,7 @@ export function buildModel(rawPayload) {
     const exc = rowExc || dOrig['excepcio per defecte'] || '';
     const contrapart = dOrig.contrapart || dVig.contrapart || '';
     const imp = Math.round(toNum(cImp >= 0 ? r[cImp] : 0) * 100) / 100;
+    const icona = dVig.icona || dOrig.icona || catIconMap[vigName] || '';
 
     movs.push({
       id: nextId++,
@@ -298,7 +331,8 @@ export function buildModel(rawPayload) {
       imp,
       catOrig: rawCat,
       cat: vigName,
-      icona: dVig.icona || dOrig.icona || '',
+      unknownCat: !isKnownCat,
+      icona,
       grup: dVig.grup || 'Sense grup',
       area: dVig.area || 'Sense àrea',
       estr: dVig.estructura || '',
@@ -311,14 +345,12 @@ export function buildModel(rawPayload) {
     });
   }
 
-  // Ordena procedències posant primer els Diaris que tenen entitats Pont (ex: Comú) i després la resta
   const hubProcs = new Set(pontEntities.map(e => e.procedencia));
   const procedencies = [
     ...procFromEnt.filter(p => hubProcs.has(p)),
     ...procFromEnt.filter(p => !hubProcs.has(p))
   ];
 
-  // Prioritza 'Despesa', 'Ingrés', 'Inversió', 'Reemborsable' al selector de Tipus
   const preferredTipus = ['Despesa', 'Ingrés', 'Inversió', 'Reemborsable'];
   const tipusList = [
     ...preferredTipus.filter(t => seenTipus.has(t)),
@@ -326,8 +358,6 @@ export function buildModel(rawPayload) {
   ];
 
   const years = Array.from(yearsSet).sort((a, b) => b - a);
-
-  // Detecta per any si Pressupost ja usa la modalitat explícita 'Bossa imprevistos'
   const explicitImpYears = new Set(
     pressupost.filter(r => r.modNorm === 'bossa imprevistos').map(r => r.any)
   );
@@ -341,9 +371,13 @@ export function buildModel(rawPayload) {
     diccionari,
     entitats,
     pontEntities,
+    activeDiarySet,
     projectes,
     pressupost,
     dictMap,
+    catIconMap,
+    grupIconMap,
+    areaIconMap,
     entMap,
     projMap,
     knownGrups,
@@ -355,7 +389,21 @@ export function buildModel(rawPayload) {
   };
 }
 
-/* ======================== REGLES DE NEGOCI I PRESSUPOST ======================== */
+/* ======================== ICONOGRAFIA HOMOGÈNIA DINÀMICA ======================== */
+
+export function getLevelIcon(model, level, key) {
+  if (!model || !key) return '📌';
+  if (level === 'cat') return model.catIconMap?.[key] || '🏷️';
+  if (level === 'grup') return model.grupIconMap?.[key] || '📁';
+  if (level === 'area') return model.areaIconMap?.[key] || '🗂️';
+  if (level === 'proj') return model.projMap?.[key]?.icona || '🏷️';
+  if (level === 'concepte') return '🏪';
+  if (level === 'compte') return '🏦';
+  if (level === 'any') return '📅';
+  return '💬';
+}
+
+/* ======================== REGLES DE NEGOCI, FINESTRES I PRESSUPOST ======================== */
 
 export function movsByProc(model, proc) {
   if (!model) return [];
@@ -368,8 +416,6 @@ export function isAnnualBag(budRow) {
 
 export function isImprevistBag(budRow, model) {
   if (budRow.modNorm === 'bossa imprevistos') return true;
-  // Compatibilitat automàtica si encara no s'ha canviat la cel·la Modalitat a 'Bossa imprevistos':
-  // una Bossa anual el Grup de la qual no existeix al Diccionari actua com a bossa d'imprevistos
   if (budRow.modNorm === 'bossa anual' && !model.explicitImpYears.has(budRow.any)) {
     return !model.knownGrups.has(budRow.grup);
   }
@@ -382,7 +428,6 @@ export function getBudgetForYear(model, yr) {
   if (exact.length) return { rows: exact, refYear: yr, isFallback: false };
   const availYears = [...new Set(all.map(b => b.any))].sort((a, b) => b - a);
   if (!availYears.length) return { rows: [], refYear: yr, isFallback: false };
-  // Tria l'any pressupostat més proper
   let nearest = availYears[0];
   let bestDist = Math.abs(nearest - yr);
   for (const y of availYears) {
@@ -395,16 +440,59 @@ export function getBudgetForYear(model, yr) {
   return { rows: all.filter(b => b.any === nearest), refYear: nearest, isFallback: true };
 }
 
+/**
+ * Retorna una finestra de N mesos tancats (YYYY-MM) fins al tall seleccionat.
+ * Si el mes seleccionat és el mes actual en curs (o futur), pren com a últim mes tancat el mes anterior.
+ */
+export function getClosedMonthsWindow(model, refYear, refMonth, count) {
+  const today = model?.today || todayISO();
+  const tYr = parseInt(today.slice(0, 4), 10);
+  const tMo = parseInt(today.slice(5, 7), 10);
+
+  let endYr = refYear;
+  let endMo = refMonth;
+
+  if (refYear > tYr || (refYear === tYr && refMonth >= tMo)) {
+    endMo = tMo - 1;
+    endYr = tYr;
+    if (endMo <= 0) { endMo = 12; endYr--; }
+    const candidateYM = `${endYr}-${String(endMo).padStart(2, '0')}`;
+    if (model?.movs?.length && !model.movs.some(m => m.ym <= candidateYM)) {
+      endYr = refYear;
+      endMo = refMonth;
+    }
+  }
+
+  const yms = [];
+  let cy = endYr;
+  let cm = endMo;
+  for (let i = 0; i < count; i++) {
+    yms.unshift(`${cy}-${String(cm).padStart(2, '0')}`);
+    cm--;
+    if (cm <= 0) { cm = 12; cy--; }
+  }
+
+  const firstYM = yms[0] || `${endYr}-${String(endMo).padStart(2, '0')}`;
+  const sYr = parseInt(firstYM.slice(0, 4), 10);
+  const sMo = parseInt(firstYM.slice(5, 7), 10);
+
+  return {
+    yms,
+    ymSet: new Set(yms),
+    endYear: endYr,
+    endMonth: endMo,
+    rangeLabel: `${MESOS[sMo - 1]} ${sYr} – ${MESOS[endMo - 1]} ${endYr}`
+  };
+}
+
 /* ======================== CONCILIACIÓ DINÀMICA (ZERO NOMS AL CODI) ======================== */
 
 export function calcConciliacio(model) {
   const movs = model.movs;
 
-  // 1. Descobreix si Diccionari té Contrapart configurada per desglossar parelles de Traspàs Comú
   const hubSet = new Set(model.pontEntities.map(e => e.procedencia));
   movs.forEach(m => {
     if (normKey(m.tipus) === 'traspas comu' && m.contrapart && m.contrapart !== m.proc) {
-      // Si la categoria té Contrapart igual a un altre Diari i aquest Diari rep ingressos, és un hub
       if (normKey(m.area).includes('ingres')) hubSet.add(m.proc);
     }
   });
@@ -421,7 +509,6 @@ export function calcConciliacio(model) {
     return key;
   };
 
-  // Pre-registra columnes de Ponts des d'Entitats (Rol = Pont)
   const pontLookup = {};
   model.pontEntities.forEach(e => {
     const cKey = ensureCol(`pont:${e.procedencia}||${e.entitat}`, `Pont ${e.procedencia}·${e.entitat}`);
@@ -486,7 +573,6 @@ export function calcConciliacio(model) {
     }
   });
 
-  // Ordena les columnes: primer Traspàs Comú, després Traspassos Banc, després Ponts
   const rank = (k) => (k.startsWith('tc:') ? 1 : (k.startsWith('tp:') ? 2 : 3));
   const columns = colOrder
     .slice()
@@ -520,12 +606,19 @@ export function calcConciliacio(model) {
   };
 }
 
-export function calcHeaderStatus(model) {
+/* ======================== ALARMES DEL SISTEMA VS. AVISOS DE PRESSUPOST ======================== */
+
+export function calcHeaderStatus(model, selYear = null, selMonth = null) {
   const today = model.today;
+  const todayMs = Date.parse(today + 'T00:00:00Z');
+  const maxStaleDays = Math.max(1, parseInt(model.config?.DIES_ALARMA_DIARI || '15', 10) || 15);
+
   const byProc = {};
   model.procedencies.forEach(p => { byProc[p] = { proc: p, last: '', fut: 0, count: 0 }; });
+  const unknownCatIds = [];
 
   model.movs.forEach(m => {
+    if (m.unknownCat) unknownCatIds.push(m.id);
     if (!m.proc) return;
     if (!byProc[m.proc]) byProc[m.proc] = { proc: m.proc, last: '', fut: 0, count: 0 };
     byProc[m.proc].count++;
@@ -536,7 +629,97 @@ export function calcHeaderStatus(model) {
     }
   });
 
-  const diaryStatuses = Object.values(byProc).filter(d => d.count > 0);
+  const diaryStatuses = Object.values(byProc).filter(d => d.count > 0).map(d => {
+    const daysAgo = d.last ? Math.max(0, Math.round((todayMs - Date.parse(d.last + 'T00:00:00Z')) / 86400000)) : 9999;
+    return { ...d, daysAgo };
+  });
+
   const conc = calcConciliacio(model);
-  return { diaryStatuses, conc };
+
+  // 1. Alarmes del sistema (coses a corregir o actualitzar als fulls)
+  const alarms = [];
+  if (!conc.isOk) {
+    alarms.push({
+      type: 'conc',
+      severity: 'err',
+      title: 'Desquadre de conciliació en traspassos o comptes pont',
+      amount: conc.netSignedGlobal
+    });
+  }
+  if (unknownCatIds.length > 0) {
+    alarms.push({
+      type: 'unknown_cat',
+      severity: 'err',
+      title: `${unknownCatIds.length} ${unknownCatIds.length === 1 ? 'moviment amb categoria buida o desconeguda' : 'moviments amb categoria buida o desconeguda'}`,
+      ids: unknownCatIds
+    });
+  }
+
+  const checkAllDiaries = model.activeDiarySet.size === 0;
+  diaryStatuses.forEach(d => {
+    if (!checkAllDiaries && !model.activeDiarySet.has(d.proc)) return;
+    if (d.daysAgo > maxStaleDays) {
+      alarms.push({
+        type: 'stale_diary',
+        severity: 'warn',
+        proc: d.proc,
+        daysAgo: d.daysAgo,
+        last: d.last,
+        title: `Diari «${d.proc}»: ${d.daysAgo} dies sense moviments nous`
+      });
+    }
+  });
+
+  // 2. Avisos de pressupost (separats de les alarmes del sistema)
+  const budgetAlerts = [];
+  const yr = selYear || parseInt(today.slice(0, 4), 10);
+  const mo = selMonth || parseInt(today.slice(5, 7), 10);
+  const bud = getBudgetForYear(model, yr);
+
+  if (bud.rows.length) {
+    const varRows = bud.rows.filter(r => r.modNorm === 'variable mensual');
+    const varKeys = new Set(varRows.map(r => `${r.grup}||${r.estructura}`));
+    const budVarMonth = varRows.reduce((s, r) => s + (r.mesos[mo - 1] || 0), 0);
+
+    let spentVarM = 0;
+    const idsVarM = [];
+    model.movs.forEach(m => {
+      if (m.any === yr && m.mes === mo && normKey(m.tipus) === 'despesa' && m.exc === '' && varKeys.has(`${m.grup}||${m.estr}`)) {
+        spentVarM += -m.imp;
+        idsVarM.push(m.id);
+      }
+    });
+
+    if (budVarMonth > 0 && spentVarM > budVarMonth + 0.5) {
+      budgetAlerts.push({
+        type: 'var_month',
+        label: `Variable mensual (${MESOS[mo - 1]} ${yr})`,
+        spent: spentVarM,
+        limit: budVarMonth,
+        excess: spentVarM - budVarMonth,
+        ids: idsVarM
+      });
+    }
+
+    bud.rows.filter(isAnnualBag).forEach(b => {
+      const isImp = isImprevistBag(b, model);
+      const bMovs = model.movs.filter(m =>
+        m.any === yr && normKey(m.tipus) === 'despesa' &&
+        (isImp ? m.exc === 'Imprevist' : (m.exc === '' && m.grup === b.grup && m.estr === b.estructura))
+      );
+      const spent = bMovs.reduce((s, m) => s - m.imp, 0);
+      if (spent > b.total + 0.5) {
+        budgetAlerts.push({
+          type: 'bag',
+          label: `Bossa ${b.grup} (${yr})`,
+          spent,
+          limit: b.total,
+          excess: spent - b.total,
+          ids: bMovs.map(x => x.id)
+        });
+      }
+    });
+  }
+
+  return { diaryStatuses, conc, alarms, budgetAlerts, maxStaleDays };
 }

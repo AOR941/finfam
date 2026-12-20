@@ -1,5 +1,5 @@
 /**
- * FINANCES FAMILIARS v0.2 — js/api.js
+ * FINANCES FAMILIARS v0.3 — js/api.js
  * Autenticació Google OAuth2 (GIS), lectura paral·lela via Google Sheets API v4 i memòria cau IndexedDB.
  * Cap credencial ni ID es desa al codi font: tot viu localment al navegador de l'usuari.
  */

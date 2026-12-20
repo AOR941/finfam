@@ -1,5 +1,5 @@
 /**
- * FINANCES FAMILIARS v0.2 — js/tab-inici.js
+ * FINANCES FAMILIARS v0.3 — js/tab-inici.js
  * Pestanya 1 (Inici): KPIs adaptatius (Família vs Diari individual), Mapa de calor,
  * Bosses anuals (sempre familiars), Tresoreria ordenable + Crèdit + Reemborsables i Liquiditat 2014+.
  */
@@ -385,7 +385,7 @@ function renderTresoreria() {
   const saldosHtml = `
     <div class="acc-list">
       ${visibleAccs.map(a => {
-        const dKey = H.registerDrill(`Compte: ${a.ent} (${a.proc})`, a.ids);
+        const dKey = H.registerDrill(`Compte: ${a.ent} (${a.proc})`, a.ids, { preserveSign: true });
         const diffComp = Math.abs(a.net - a.avui) >= 0.01;
         return `
           <div class="acc-row clickable" data-drill="${dKey}">
@@ -429,7 +429,7 @@ function renderTresoreria() {
   const credList = Object.values(credGroups).sort((a, b) =>
     a.credit.localeCompare(b.credit) || a.proc.localeCompare(b.proc, 'ca') || (a.sum - b.sum)
   );
-  const dAllCred = H.registerDrill('Tots els moviments a crèdit pendents', creditPend.map(x => x.id));
+  const dAllCred = H.registerDrill('Tots els moviments a crèdit pendents', creditPend.map(x => x.id), { preserveSign: true });
 
   const credHtml = `
     <details class="panel" id="det-credit" ${wasCredOpen ? 'open' : ''}>
@@ -439,7 +439,7 @@ function renderTresoreria() {
       </summary>
       <div style="margin-top:8px;">
         ${credList.map(g => {
-          const dKey = H.registerDrill(`Crèdit ${g.credit} · ${g.proc} (${g.ent})`, g.ids);
+          const dKey = H.registerDrill(`Crèdit ${g.credit} · ${g.proc} (${g.ent})`, g.ids, { preserveSign: true });
           return `
             <div class="pend-row clickable" data-drill="${dKey}">
               <span class="pend-lbl"><b>${esc(g.credit)}</b> · <span class="badge">${esc(g.proc)}</span> ${esc(g.ent)} <span class="kpi-lbl" style="display:inline;">(${g.ids.length})</span></span>
@@ -478,7 +478,8 @@ function renderTresoreria() {
   const scopeLbl = scope === '12m' ? '12m' : (scope === 'any' ? String(S.year) : 'Històric');
   const dAllReimb = H.registerDrill(`Reemborsables (${scopeLbl})`, reimbFiltered.map(x => x.id), {
     defaultView: 'resum',
-    defaultGroupBy: 'coment'
+    defaultGroupBy: 'coment',
+    preserveSign: true
   });
 
   const reimbHtml = `
@@ -497,7 +498,7 @@ function renderTresoreria() {
           </div>
         </div>
         ${catGroups.map(g => {
-          const dKey = H.registerDrill(`${g.cat} (${scopeLbl})`, g.ids, { defaultView: 'resum', defaultGroupBy: 'coment' });
+          const dKey = H.registerDrill(`${g.cat} (${scopeLbl})`, g.ids, { defaultView: 'resum', defaultGroupBy: 'coment', preserveSign: true });
           return `
             <div class="pend-row clickable" data-drill="${dKey}">
               <span class="pend-lbl">${esc(g.icona)} <b>${esc(g.cat)}</b> <span class="kpi-lbl" style="display:inline;">(${g.ids.length} movs)</span></span>
