@@ -3,10 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0f766e">
+  <meta name="theme-color" content="#3C5344">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <title>Finances Familiars</title>
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png">
   <link rel="manifest" href="./manifest.json">
   <link rel="stylesheet" href="./styles.css">
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js" defer></script>
@@ -25,9 +28,9 @@
     <div class="hdr-inner">
       <div class="hdr-brand-row">
         <div class="brand">
-          <span class="brand-logo">📊</span>
+          <img src="./icons/icon.svg" alt="" class="brand-logo-img" width="26" height="26">
           <span id="app-title">Finances Familiars</span>
-          <span class="ver-badge">v0.3</span>
+          <span class="ver-badge">v0.4</span>
           <button type="button" id="btn-proc-chip" class="pill warn clickable hidden" title="Torna a la vista Família (Tots)"></button>
         </div>
 
@@ -130,62 +133,69 @@
       <div id="inici-banners"></div>
       <div class="grid-kpi" id="inici-kpis"></div>
 
-      <div class="grid-2">
+      <div class="card">
+        <div class="card-hdr">
+          <div class="card-title">
+            🗓️ Mapa de calor mensual i anual
+            <button type="button" class="info-tip" data-tip="Balanç mensual net (Ingressos menys Despeses). Exclou traspassos propis i reemborsables. En vista familiar s'anul·len els traspassos al Comú. Toca qualsevol mes o el total anual per obrir l'anàlisi detallada multinivell.">ⓘ</button>
+          </div>
+          <div class="chk-group">
+            <label class="chk-pill"><input type="checkbox" id="hm-inv"> Restar Inversió</label>
+            <label class="chk-pill"><input type="checkbox" id="hm-ext"> Incloure Extraord.</label>
+            <label class="chk-pill"><input type="checkbox" id="hm-all"> Des de 2014</label>
+          </div>
+        </div>
+        <div class="tbl-wrap heatmap-wrap" id="heatmap-box"></div>
+      </div>
+
+      <div class="grid-2-eq">
         <div class="card">
           <div class="card-hdr">
             <div class="card-title">
-              🗓️ Mapa de calor mensual i anual
-              <button type="button" class="info-tip" data-tip="Balanç mensual net (Ingressos menys Despeses). Exclou traspassos propis i reemborsables. En vista familiar s'anul·len els traspassos al Comú. Toca qualsevol mes o el total anual per obrir l'anàlisi detallada multinivell.">ⓘ</button>
+              🎯 Bosses anuals (<span class="lbl-year"></span>)
+              <button type="button" class="info-tip" data-tip="Partides de despesa no lineal amb sostre anual global per a tota la família (viatges, regals, roba, imprevistos...). No resten del disponible variable mensual. Toca una barra per inspeccionar-ne les categories i moviments.">ⓘ</button>
             </div>
-            <div class="chk-group">
-              <label class="chk-pill"><input type="checkbox" id="hm-inv"> Restar Inversió</label>
-              <label class="chk-pill"><input type="checkbox" id="hm-ext"> Incloure Extraord.</label>
-              <label class="chk-pill"><input type="checkbox" id="hm-all"> Des de 2014</label>
-            </div>
+            <span class="kpi-lbl" id="bosses-tot-lbl"></span>
           </div>
-          <div class="tbl-wrap heatmap-wrap" id="heatmap-box"></div>
+          <div id="bosses-inici-box"></div>
         </div>
 
-        <div class="col-stack">
-          <div class="card">
-            <div class="card-hdr">
-              <div class="card-title">
-                🎯 Bosses anuals (<span class="lbl-year"></span>)
-                <button type="button" class="info-tip" data-tip="Partides de despesa no lineal amb sostre anual global per a tota la família (viatges, regals, roba, imprevistos...). No resten del disponible variable mensual. Toca una barra per inspeccionar-ne les categories i moviments.">ⓘ</button>
-              </div>
-              <span class="kpi-lbl" id="bosses-tot-lbl"></span>
+        <div class="card">
+          <div class="card-hdr">
+            <div class="card-title">
+              🏦 Tresoreria i pendents
+              <button type="button" class="info-tip" data-tip="Saldo banc avui: moviments amb Data Moviment <= avui (o data Crèdit <= avui). Compromès: saldo final restant càrrecs a crèdit futurs i moviments postdatats. Les entitats amb Rol = Pont s'exclouen i els comptes actius a 0,00 € sense pendents s'agrupen en un desplegable.">ⓘ</button>
             </div>
-            <div id="bosses-inici-box"></div>
-          </div>
-
-          <div class="card">
-            <div class="card-hdr">
-              <div class="card-title">
-                🏦 Tresoreria i pendents
-                <button type="button" class="info-tip" data-tip="Saldo banc avui: moviments amb Data Moviment <= avui (o data Crèdit <= avui). Compromès: saldo final restant càrrecs a crèdit futurs i moviments postdatats. Les entitats amb Rol = Pont s'exclouen.">ⓘ</button>
-              </div>
-              <div class="chk-group">
-                <select id="tres-sort" class="sel-sm" title="Ordena els comptes">
-                  <option value="saldo">Ord: Saldo</option>
-                  <option value="compte">Ord: Compte</option>
-                  <option value="persona">Ord: Persona</option>
-                </select>
-                <label class="chk-pill"><input type="checkbox" id="chk-inactive-acc"> Inactius</label>
-              </div>
+            <div class="chk-group">
+              <select id="tres-sort" class="sel-sm" title="Ordena els comptes">
+                <option value="saldo">Ord: Saldo</option>
+                <option value="compte">Ord: Compte</option>
+                <option value="persona">Ord: Persona</option>
+              </select>
+              <label class="chk-pill"><input type="checkbox" id="chk-inactive-acc"> Inactius</label>
             </div>
-            <div id="saldos-box"></div>
-            <div id="pendents-box"></div>
           </div>
+          <div id="saldos-box"></div>
+          <div id="pendents-box"></div>
         </div>
       </div>
 
       <div class="card">
         <div class="card-hdr">
           <div class="card-title">
-            📈 Evolució de la liquiditat acumulada (des del 2014)
-            <button type="button" class="info-tip" data-tip="Suma històrica acumulada mes a mes de tots els comptes reals (excloent entitats Pont). Reflecteix el coixí de tresoreria líquida disponible.">ⓘ</button>
+            📈 <span id="liq-card-title">Evolució de la liquiditat acumulada</span>
+            <button type="button" class="info-tip" data-tip="Suma històrica acumulada mes a mes de tots els comptes reals (excloent entitats Pont). Els botons de període fan zoom sobre el tram triat mantenint el saldo acumulat real.">ⓘ</button>
           </div>
-          <span class="kpi-lbl" id="liq-end-lbl"></span>
+          <div class="chk-group">
+            <span class="kpi-lbl" id="liq-end-lbl"></span>
+            <div class="seg-pills" id="liq-scope-pills">
+              <button type="button" class="seg-btn" data-liq-scope="12m">12m</button>
+              <button type="button" class="seg-btn" data-liq-scope="any">Any natural</button>
+              <button type="button" class="seg-btn" data-liq-scope="24m">24m</button>
+              <button type="button" class="seg-btn" data-liq-scope="5a">5a</button>
+              <button type="button" class="seg-btn active" data-liq-scope="tot">Tot</button>
+            </div>
+          </div>
         </div>
         <div class="chart-box"><canvas id="chart-liq"></canvas></div>
       </div>

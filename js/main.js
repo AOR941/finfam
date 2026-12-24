@@ -1,5 +1,5 @@
 /**
- * FINANCES FAMILIARS v0.3 — js/main.js
+ * FINANCES FAMILIARS v0.4 — js/main.js
  * Coordinador principal: estat compartit, navegador temporal ‹ Mes Any ▾ › + Avui,
  * separació entre Alarmes del sistema (⚠) i Avisos de pressupost (🎯), menú ⋯,
  * càrrega instantània IndexedDB + sincronització API v4, mode discreció (👁️) i tooltips.
@@ -32,6 +32,7 @@ const S = {
   tresSort: 'saldo',
   showInactiveAcc: false,
   reimbScope: '12m',
+  liqScope: 'tot',
   budPaceIncludeFix: false,
   charts: {},
   isSyncing: false

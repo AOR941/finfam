@@ -1,10 +1,10 @@
 /**
- * FINANCES FAMILIARS v0.3 — js/ui-drawer.js
+ * FINANCES FAMILIARS v0.4 — js/ui-drawer.js
  * Inspector multinivell progressiu (Grup -> Categoria -> Moviments, amb agrupació per Concepte,
  * botó Enrere + fil d'Ariadna, focus en Despeses i filtres unificats) i Control de Conciliació.
  */
 
-import { esc, fmtEur, normKey, getLevelIcon, calcConciliacio } from './engine.js';
+import { MESOS, esc, fmtEur, normKey, entKey, getLevelIcon, calcConciliacio } from './engine.js';
 
 let S = null;
 let D = {
@@ -32,7 +32,9 @@ let D = {
   q: '',
   sort: 'date_desc',
   limit: 60,
-  showZeroConc: false
+  showZeroConc: false,
+  concScope: 'years',
+  returnToConc: null
 };
 
 export function initDrawer(state) {
@@ -60,7 +62,7 @@ export function closeDrawer() {
 function syncBackButton() {
   const backBtn = document.getElementById('btn-back-drawer');
   if (!backBtn) return;
-  const canGoBack = D.mode === 'movs' && D.navStack.length > 0;
+  const canGoBack = D.mode === 'movs' && (D.navStack.length > 0 || Boolean(D.returnToConc));
   backBtn.classList.toggle('hidden', !canGoBack);
 }
 
@@ -93,7 +95,12 @@ function restoreNavSnapshot(snap) {
 }
 
 function stepBackDrawer() {
-  if (!D.navStack.length) return;
+  if (!D.navStack.length) {
+    if (D.returnToConc) {
+      openConciliacioDrawer(D.returnToConc.showZero, D.returnToConc.scope);
+    }
+    return;
+  }
   const prev = D.navStack.pop();
   restoreNavSnapshot(prev);
   renderMovsDrawerBody();
@@ -242,7 +249,9 @@ export function openMovsDrawer(title, ids, opts = {}) {
     q: '',
     sort: opts.defaultSort || 'date_desc',
     limit: 60,
-    showZeroConc: false
+    showZeroConc: false,
+    concScope: D.concScope || 'years',
+    returnToConc: opts.returnToConc || null
   };
 
   document.getElementById('drawer-title').textContent = title;
@@ -326,7 +335,7 @@ function buildSummaryBuckets(list) {
       label = raw;
     } else if (D.groupBy === 'compte') {
       id = `${m.proc}||${m.ent}`;
-      icon = S.model.entMap?.[id]?.icona || '🏦';
+      icon = S.model.entMap?.[id]?.icona || S.model.entMap?.[entKey(m.proc, m.ent)]?.icona || '🏦';
       label = `${m.proc} · ${m.ent}`;
     } else {
       id = m.coment || m.proj || '(Sense comentari)';
@@ -794,11 +803,21 @@ function bindDrawerEvents(container, currentList) {
 
 /* ======================== DRAWER DE CONCILIACIÓ DE TRASPASSOS ======================== */
 
-export function openConciliacioDrawer(showZero = false) {
+function fmtYMHuman(ym) {
+  if (!ym || ym.length < 7) return ym || '';
+  const yr = ym.slice(0, 4);
+  const mo = parseInt(ym.slice(5, 7), 10);
+  return `${MESOS[mo - 1] || ym.slice(5, 7)} ${yr}`;
+}
+
+export function openConciliacioDrawer(showZero = false, scope = '') {
   if (!S?.model) return;
   D.mode = 'conc';
   D.navStack = [];
+  D.returnToConc = null;
   D.showZeroConc = showZero;
+  if (scope === 'years' || scope === '12m') D.concScope = scope;
+  else if (!D.concScope) D.concScope = 'years';
   syncBackButton();
   document.getElementById('drawer-title').textContent = '⚖️ Control de Conciliació de Traspassos';
   renderConciliacioBody();
@@ -809,63 +828,85 @@ function renderConciliacioBody() {
   const container = document.getElementById('drawer-body');
   const conc = calcConciliacio(S.model);
   const disc = S.discreet;
-  const yearsToShow = D.showZeroConc ? conc.allYears : conc.nonZeroYears;
+  const is12m = D.concScope === '12m';
+
+  const rowsToShow = is12m
+    ? (D.showZeroConc ? conc.last12YMs : conc.nonZero12YMs)
+    : (D.showZeroConc ? conc.allYears : conc.nonZeroYears);
+
+  const totalCount = is12m ? conc.last12YMs.length : conc.allYears.length;
+  const zeroLbl = is12m ? `Mostrar mesos a 0,00 € (${totalCount})` : `Mostrar anys a 0,00 € (${totalCount})`;
 
   let html = `
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
-      <p style="font-size:12.5px;color:var(--muted);flex:1;min-width:200px;">
-        Verifica que els traspassos cap al Comú, els traspassos entre bancs propis i les entitats amb Rol = Pont sumin exactament 0,00 €. S'oculten per defecte els anys quadrats.
+    <div style="display:flex;flex-direction:column;gap:10px;">
+      <p style="font-size:12.5px;color:var(--muted);">
+        Verifica que els traspassos cap al Comú, els traspassos entre bancs propis i les entitats amb Rol = Pont sumin exactament 0,00 €. S'oculten per defecte les files quadrades.
       </p>
-      <label class="chk-pill">
-        <input type="checkbox" id="chk-conc-zeros" ${D.showZeroConc ? 'checked' : ''}>
-        Mostrar anys a 0,00 € (${conc.allYears.length})
-      </label>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+        <div class="seg-pills">
+          <button type="button" class="seg-btn ${!is12m ? 'active' : ''}" data-conc-scope="years">📅 Per anys</button>
+          <button type="button" class="seg-btn ${is12m ? 'active' : ''}" data-conc-scope="12m">🗓️ Últims 12 mesos</button>
+        </div>
+        <label class="chk-pill">
+          <input type="checkbox" id="chk-conc-zeros" ${D.showZeroConc ? 'checked' : ''}>
+          ${zeroLbl}
+        </label>
+      </div>
     </div>
   `;
 
-  if (!yearsToShow.length) {
+  if (!rowsToShow.length) {
     html += `
-      <div class="banner-info" style="background:var(--green-soft);color:var(--green);border:1px solid var(--green-border);">
-        ✓ Tots els traspassos i comptes pont de tots els anys (${conc.allYears.length} anys revisats) quadren a 0,00 €!
+      <div class="banner-info" style="background:var(--green-soft);color:var(--green);border:1px solid var(--green-border);margin-bottom:0;">
+        ✓ Tots els traspassos i comptes pont ${is12m ? `dels últims 12 mesos (${totalCount} mesos revisats)` : `de tots els anys (${totalCount} anys revisats)`} quadren a 0,00 €!
       </div>
     `;
   } else {
+    const footerTotals = is12m ? conc.col12Totals : conc.colTotals;
+    const footerIds = is12m ? conc.col12Ids : conc.colIds;
+    const footerLabel = is12m ? 'Total 12 mesos' : 'Total acumulat';
+    const footerCode = is12m ? 'ALL12M' : 'ALL';
+
     html += `
       <div class="tbl-wrap">
         <table>
           <thead>
             <tr>
-              <th>Any</th>
+              <th>${is12m ? 'Mes' : 'Any'}</th>
               ${conc.columns.map(c => `<th class="num">${esc(c.label)}</th>`).join('')}
             </tr>
           </thead>
           <tbody>
-            ${yearsToShow.map(y => `
-              <tr>
-                <td><b>${y}</b></td>
-                ${conc.columns.map(c => {
-                  const cell = conc.byYear[y]?.[c.key];
-                  const val = cell?.sum || 0;
-                  const isZero = Math.abs(val) < 0.02;
-                  if (isZero && !D.showZeroConc) {
-                    return `<td class="num" style="color:var(--muted);">—</td>`;
-                  }
-                  const hasMovs = cell?.ids?.length > 0;
-                  return `<td class="num ${isZero ? 'pos' : 'neg'} ${hasMovs ? 'clickable' : ''}"
-                    ${hasMovs ? `data-conc-y="${y}" data-conc-k="${esc(c.key)}" title="Toca per veure els ${cell.ids.length} moviments"` : ''}>
-                    <b>${fmtEur(val, 2, disc)}</b>
-                  </td>`;
-                }).join('')}
-              </tr>
-            `).join('')}
+            ${rowsToShow.map(rk => {
+              const rowMap = is12m ? conc.byYM[rk] : conc.byYear[rk];
+              const rowTitle = is12m ? fmtYMHuman(rk) : String(rk);
+              return `
+                <tr>
+                  <td style="white-space:nowrap;"><b>${esc(rowTitle)}</b></td>
+                  ${conc.columns.map(c => {
+                    const cell = rowMap?.[c.key];
+                    const val = cell?.sum || 0;
+                    const isZero = Math.abs(val) < 0.02;
+                    if (isZero && !D.showZeroConc) {
+                      return `<td class="num" style="color:var(--muted);">—</td>`;
+                    }
+                    const hasMovs = cell?.ids?.length > 0;
+                    return `<td class="num ${isZero ? 'pos' : 'neg'} ${hasMovs ? 'clickable' : ''}"
+                      ${hasMovs ? `data-conc-r="${esc(String(rk))}" data-conc-k="${esc(c.key)}" title="Toca per veure els ${cell.ids.length} moviments"` : ''}>
+                      <b>${fmtEur(val, 2, disc)}</b>
+                    </td>`;
+                  }).join('')}
+                </tr>
+              `;
+            }).join('')}
             <tr style="background:var(--surface-2);font-weight:800;">
-              <td>Total acumulat</td>
+              <td style="white-space:nowrap;">${footerLabel}</td>
               ${conc.columns.map(c => {
-                const tot = conc.colTotals[c.key] || 0;
+                const tot = footerTotals[c.key] || 0;
                 const ok = Math.abs(tot) < 0.05;
-                const ids = conc.colIds[c.key] || [];
+                const ids = footerIds[c.key] || [];
                 return `<td class="num ${ok ? 'pos' : 'neg'} ${ids.length ? 'clickable' : ''}"
-                  ${ids.length ? `data-conc-y="ALL" data-conc-k="${esc(c.key)}"` : ''}>
+                  ${ids.length ? `data-conc-r="${footerCode}" data-conc-k="${esc(c.key)}"` : ''}>
                   ${fmtEur(tot, 2, disc)}
                 </td>`;
               }).join('')}
@@ -873,11 +914,20 @@ function renderConciliacioBody() {
           </tbody>
         </table>
       </div>
-      <div class="kpi-lbl">💡 Toca qualsevol import per obrir-ne els moviments implicats.</div>
+      <div class="kpi-lbl">💡 Toca qualsevol import per obrir-ne els moviments implicats (amb ← podràs tornar aquí).</div>
     `;
   }
 
   container.innerHTML = html;
+
+  container.querySelectorAll('[data-conc-scope]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const nextScope = btn.dataset.concScope;
+      if (D.concScope === nextScope) return;
+      D.concScope = nextScope;
+      renderConciliacioBody();
+    });
+  });
 
   const chk = container.querySelector('#chk-conc-zeros');
   if (chk) {
@@ -889,15 +939,24 @@ function renderConciliacioBody() {
 
   container.querySelectorAll('[data-conc-k]').forEach(td => {
     td.addEventListener('click', () => {
-      const y = td.dataset.concY;
+      const rk = td.dataset.concR;
       const k = td.dataset.concK;
       const colLabel = conc.columns.find(c => c.key === k)?.label || k;
-      if (y === 'ALL') {
-        openMovsDrawer(`Conciliació Total: ${colLabel}`, conc.colIds[k] || [], { preserveSign: true });
-      } else {
-        const cell = conc.byYear[Number(y)]?.[k];
+      const retOpts = { preserveSign: true, returnToConc: { showZero: D.showZeroConc, scope: D.concScope } };
+
+      if (rk === 'ALL') {
+        openMovsDrawer(`Conciliació Total: ${colLabel}`, conc.colIds[k] || [], retOpts);
+      } else if (rk === 'ALL12M') {
+        openMovsDrawer(`Conciliació 12m: ${colLabel}`, conc.col12Ids[k] || [], retOpts);
+      } else if (is12m) {
+        const cell = conc.byYM[rk]?.[k];
         if (cell?.ids?.length) {
-          openMovsDrawer(`Conciliació ${y}: ${colLabel}`, cell.ids, { preserveSign: true });
+          openMovsDrawer(`Conciliació ${fmtYMHuman(rk)}: ${colLabel}`, cell.ids, retOpts);
+        }
+      } else {
+        const cell = conc.byYear[Number(rk)]?.[k];
+        if (cell?.ids?.length) {
+          openMovsDrawer(`Conciliació ${rk}: ${colLabel}`, cell.ids, retOpts);
         }
       }
     });

@@ -1,12 +1,12 @@
 /**
- * FINANCES FAMILIARS v0.3 — js/tab-inici.js
- * Pestanya 1 (Inici): KPIs adaptatius (Família vs Diari individual), Mapa de calor,
- * Bosses anuals (sempre familiars), Tresoreria ordenable + Crèdit + Reemborsables i Liquiditat 2014+.
+ * FINANCES FAMILIARS v0.4 — js/tab-inici.js
+ * Pestanya 1 (Inici): KPIs amb % real (>100%), Mapa de calor a amplada completa,
+ * Bosses anuals amb icones i balanç net, Tresoreria amb comptes a 0,00 € plegables i zoom de Liquiditat.
  */
 
 import {
-  MESOS, esc, fmtEur, infoTip, normKey,
-  movsByProc, getBudgetForYear, isAnnualBag, isImprevistBag
+  MESOS, esc, fmtEur, infoTip, normKey, entKey,
+  movsByProc, getBudgetForYear, isAnnualBag, isImprevistBag, getLevelIcon
 } from './engine.js';
 
 let S = null;
@@ -27,6 +27,15 @@ export function initTabInici(state, helpers) {
     S.showInactiveAcc = e.target.checked;
     renderTresoreria();
   });
+  document.querySelectorAll('[data-liq-scope]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      S.liqScope = btn.dataset.liqScope;
+      document.querySelectorAll('[data-liq-scope]').forEach(b => {
+        b.classList.toggle('active', b.dataset.liqScope === S.liqScope);
+      });
+      renderLiqChart();
+    });
+  });
 }
 
 export function renderInici() {
@@ -43,14 +52,10 @@ export function renderInici() {
 function renderBanners(bud) {
   const banners = [];
   if (bud.isFallback && bud.rows.length) {
-    banners.push(`<div class="banner-info banner-amber">
-      ℹ️ La pestanya Pressupost no té files pròpies per a <b>${S.year}</b>; s'aplica com a referència la plantilla de <b>${bud.refYear}</b>.
-    </div>`);
+    banners.push(`<div class="banner-info banner-amber">ℹ️ La pestanya Pressupost no té files pròpies per a <b>${S.year}</b>; s'aplica com a referència la plantilla de <b>${bud.refYear}</b>.</div>`);
   }
   if (S.proc !== 'Tots') {
-    banners.push(`<div class="banner-info banner-teal">
-      👤 Diari seleccionat: <b>${esc(S.proc)}</b>. Les targetes superiors, el mapa de calor i la tresoreria mostren aquest Diari; les Bosses anuals es mantenen a escala familiar.
-    </div>`);
+    banners.push(`<div class="banner-info banner-teal">👤 Diari seleccionat: <b>${esc(S.proc)}</b>. Les targetes superiors, el mapa de calor i la tresoreria mostren aquest Diari; les Bosses anuals es mantenen a escala familiar.</div>`);
   }
   document.getElementById('inici-banners').innerHTML = banners.join('');
 }
@@ -60,7 +65,6 @@ function renderKPIs(bud) {
   const mIdx = S.month - 1;
   const box = document.getElementById('inici-kpis');
 
-  // Mode individual (Diari concret seleccionat): mostra el flux real d'aquell Diari sense falsos disponibles
   if (S.proc !== 'Tots') {
     const ms = movsByProc(S.model, S.proc).filter(m => m.any === S.year);
     let incM = 0, incY = 0, expM = 0, expY = 0, trM = 0, trY = 0;
@@ -114,7 +118,6 @@ function renderKPIs(bud) {
     return;
   }
 
-  // Mode Familiar ('Tots'): Pressupost Variable Mensual, €/dia, Arrossegament YTD i Estalvi YTD
   const varRows = bud.rows.filter(r => r.modNorm === 'variable mensual');
   const varKeys = new Set(varRows.map(r => `${r.grup}||${r.estructura}`));
 
@@ -164,7 +167,8 @@ function renderKPIs(bud) {
   const daysLeft = isCurrMonth ? Math.max(1, daysInMonth - tDay + 1) : daysInMonth;
   const eurPerDay = isCurrMonth ? (dispMonth / daysLeft) : (dispMonth / daysInMonth);
   const pacePct = isCurrMonth ? Math.round((tDay / daysInMonth) * 100) : 100;
-  const usedPct = budVarMonth > 0 ? Math.min(100, Math.max(0, Math.round((spentVarMonth / budVarMonth) * 100))) : 0;
+  const rawUsedPct = budVarMonth > 0 ? Math.max(0, Math.round((spentVarMonth / budVarMonth) * 100)) : 0;
+  const barUsedPct = Math.min(100, rawUsedPct);
   const saveRate = incOpYTD > 0 ? Math.round((estalviYTD / incOpYTD) * 100) : 0;
 
   const dVarM = H.registerDrill(`Despesa Variable Mensual (${MESOS[mIdx]} ${S.year})`, idsVarM);
@@ -184,7 +188,7 @@ function renderKPIs(bud) {
       </div>
       <div class="prog-wrap">
         <div class="pace-mark" style="left:${pacePct}%"></div>
-        <div class="prog-bar" style="width:${usedPct}%;background:${dispMonth >= 0 ? 'var(--accent)' : 'var(--red)'}"></div>
+        <div class="prog-bar" style="width:${barUsedPct}%;background:${dispMonth >= 0 ? 'var(--accent)' : 'var(--red)'}"></div>
       </div>
     </div>
 
@@ -196,7 +200,7 @@ function renderKPIs(bud) {
       <div class="kpi-val ${eurPerDay >= 0 ? '' : 'neg'}">${disc ? '•••• €/d' : `${fmtEur(eurPerDay, 0, false)}/d`}</div>
       <div class="kpi-sub">
         <span>Reinici dia 1</span>
-        <span>${usedPct}% consumit</span>
+        <span class="${rawUsedPct > 100 ? 'neg' : ''}" style="${rawUsedPct > 100 ? 'font-weight:700;' : ''}">${rawUsedPct}% consumit</span>
       </div>
     </div>
 
@@ -228,12 +232,14 @@ function renderKPIs(bud) {
 
 function renderBossesInici(budRows) {
   const disc = S.discreet;
-  // Sempre a escala familiar ('Tots') segons Punt 3A
   const bosses = budRows.filter(isAnnualBag);
   let totB = 0, totS = 0;
 
   const html = bosses.map(b => {
     const isImp = isImprevistBag(b, S.model);
+    const bagIcon = isImp
+      ? (S.model.grupIconMap?.[b.grup] || '🛟')
+      : getLevelIcon(S.model, 'grup', b.grup);
     const movs = S.model.movs.filter(m =>
       m.any === S.year && normKey(m.tipus) === 'despesa' &&
       (isImp ? m.exc === 'Imprevist' : (m.exc === '' && m.grup === b.grup && m.estr === b.estructura))
@@ -249,10 +255,10 @@ function renderBossesInici(budRows) {
     return `
       <div class="bossa-item" data-drill="${dKey}">
         <div class="bossa-top">
-          <span class="bossa-name">${isImp ? '🛟 ' : ''}${esc(b.grup)}</span>
+          <span class="bossa-name">${esc(bagIcon)} ${esc(b.grup)}</span>
           <span class="bossa-nums">
             <b>${fmtEur(spent, 0, disc)}</b> / ${fmtEur(b.total, 0, disc)}
-            <span class="${over ? 'neg' : 'pos'}">(${fmtEur(rem, 0, disc)})</span>
+            <span class="${over ? 'neg' : 'pos'}">(${!disc && rem > 0 ? '+' : ''}${fmtEur(rem, 0, disc)})</span>
           </span>
         </div>
         <div class="prog-wrap" style="height:6px;margin-top:5px;">
@@ -262,7 +268,11 @@ function renderBossesInici(budRows) {
     `;
   }).join('');
 
-  document.getElementById('bosses-tot-lbl').textContent = `${fmtEur(totS, 0, disc)} / ${fmtEur(totB, 0, disc)}`;
+  const totRem = totB - totS;
+  const totOver = totRem < -0.5;
+  document.getElementById('bosses-tot-lbl').innerHTML = bosses.length
+    ? `<span><b>${fmtEur(totS, 0, disc)}</b> / ${fmtEur(totB, 0, disc)} <b class="${totOver ? 'neg' : 'pos'}">(${!disc && totRem > 0 ? '+' : ''}${fmtEur(totRem, 0, disc)})</b></span>`
+    : '';
   document.getElementById('bosses-inici-box').innerHTML = html || `<div class="kpi-lbl">Cap bossa configurada a Pressupost.</div>`;
 }
 
@@ -326,13 +336,13 @@ function renderTresoreria() {
   const today = S.model.today;
   const showInact = S.showInactiveAcc;
   const sortBy = S.tresSort || 'saldo';
+  const wasZeroOpen = document.getElementById('det-zero-accs')?.open || false;
 
-  // 1. Pre-carrega tots els comptes des d'Entitats (respectant Activa = TRUE encara que estiguin a 0,00 €)
   const accs = {};
   S.model.entitats.forEach(e => {
     if (normKey(e.rol) === 'pont') return;
     if (S.proc !== 'Tots' && e.procedencia !== S.proc) return;
-    const k = `${e.procedencia}||${e.entitat}`;
+    const k = entKey(e.procedencia, e.entitat);
     accs[k] = {
       proc: e.procedencia,
       ent: e.entitat,
@@ -348,7 +358,7 @@ function renderTresoreria() {
   const allReimb = [];
 
   movsByProc(S.model, S.proc).forEach(m => {
-    const k = `${m.proc}||${m.ent}`;
+    const k = entKey(m.proc, m.ent);
     const eMeta = S.model.entMap[k] || {};
     if (normKey(eMeta.rol) !== 'pont') {
       if (!accs[k]) {
@@ -382,24 +392,41 @@ function renderTresoreria() {
   const sumAvui = visibleAccs.reduce((s, a) => s + a.avui, 0);
   const sumNet = visibleAccs.reduce((s, a) => s + a.net, 0);
 
+  const activeBalAccs = visibleAccs.filter(a => Math.abs(a.avui) >= 0.005 || Math.abs(a.net) >= 0.005);
+  const zeroBalAccs = visibleAccs.filter(a => Math.abs(a.avui) < 0.005 && Math.abs(a.net) < 0.005);
+
+  const renderAccRow = (a) => {
+    const dKey = H.registerDrill(`Compte: ${a.ent} (${a.proc})`, a.ids, { preserveSign: true });
+    const diffComp = Math.abs(a.net - a.avui) >= 0.01;
+    return `
+      <div class="acc-row clickable" data-drill="${dKey}">
+        <div class="acc-meta">
+          <div class="acc-title">${esc(a.icona)} ${esc(a.ent)} ${!a.activa ? '<span class="badge">Inactiu</span>' : ''}</div>
+          <div class="acc-sub">${esc(a.proc)} · ${a.ids.length} movs</div>
+        </div>
+        <div class="acc-amounts">
+          <div class="acc-avui ${a.avui < -0.01 ? 'neg' : ''}">${fmtEur(a.avui, 2, disc)}</div>
+          <div class="acc-net">${diffComp ? `Compromès: ${fmtEur(a.net, 2, disc)}` : 'Sense pendents'}</div>
+        </div>
+      </div>
+    `;
+  };
+
+  const zeroDrawerHtml = zeroBalAccs.length ? `
+    <details class="panel zero-acc-panel" id="det-zero-accs" ${wasZeroOpen ? 'open' : ''}>
+      <summary>
+        <span>🏦 Comptes a 0,00 € (${zeroBalAccs.length})</span>
+        <span class="kpi-lbl">${fmtEur(0, 2, disc)} ▾</span>
+      </summary>
+      <div class="acc-list" style="margin-top:8px;">
+        ${zeroBalAccs.map(renderAccRow).join('')}
+      </div>
+    </details>
+  ` : '';
+
   const saldosHtml = `
     <div class="acc-list">
-      ${visibleAccs.map(a => {
-        const dKey = H.registerDrill(`Compte: ${a.ent} (${a.proc})`, a.ids, { preserveSign: true });
-        const diffComp = Math.abs(a.net - a.avui) >= 0.01;
-        return `
-          <div class="acc-row clickable" data-drill="${dKey}">
-            <div class="acc-meta">
-              <div class="acc-title">${esc(a.icona)} ${esc(a.ent)} ${!a.activa ? '<span class="badge">Inactiu</span>' : ''}</div>
-              <div class="acc-sub">${esc(a.proc)} · ${a.ids.length} movs</div>
-            </div>
-            <div class="acc-amounts">
-              <div class="acc-avui ${a.avui < -0.01 ? 'neg' : ''}">${fmtEur(a.avui, 2, disc)}</div>
-              <div class="acc-net">${diffComp ? `Compromès: ${fmtEur(a.net, 2, disc)}` : 'Sense pendents'}</div>
-            </div>
-          </div>
-        `;
-      }).join('')}
+      ${activeBalAccs.map(renderAccRow).join('')}
       <div class="acc-row acc-total">
         <div class="acc-meta">
           <div class="acc-title">Total liquiditat</div>
@@ -411,17 +438,17 @@ function renderTresoreria() {
         </div>
       </div>
     </div>
+    ${zeroDrawerHtml}
   `;
   document.getElementById('saldos-box').innerHTML = saldosHtml;
 
-  // Desplegable 1: Crèdit pendent (Data venciment + Persona + Entitat)
   const wasCredOpen = document.getElementById('det-credit')?.open || false;
   const wasReimbOpen = document.getElementById('det-reimb')?.open || false;
 
   const totCred = creditPend.reduce((s, m) => s + m.imp, 0);
   const credGroups = {};
   creditPend.forEach(m => {
-    const k = `${m.credit}||${m.proc}||${m.ent}`;
+    const k = `${m.credit}||${entKey(m.proc, m.ent)}`;
     if (!credGroups[k]) credGroups[k] = { credit: m.credit, proc: m.proc, ent: m.ent, sum: 0, ids: [] };
     credGroups[k].sum += m.imp;
     credGroups[k].ids.push(m.id);
@@ -452,7 +479,6 @@ function renderTresoreria() {
     </details>
   `;
 
-  // Desplegable 2: Reemborsables (agrupat familiarment per Categoria + selector d'abast 12m / Any / Històric)
   const scope = S.reimbScope || '12m';
   const cutoff12m = (() => {
     const dt = new Date(today + 'T00:00:00Z');
@@ -524,10 +550,24 @@ function renderTresoreria() {
   });
 }
 
+function shiftYM(ym, deltaMonths) {
+  let y = parseInt(ym.slice(0, 4), 10);
+  let m = parseInt(ym.slice(5, 7), 10) + deltaMonths;
+  while (m <= 0) { m += 12; y--; }
+  while (m > 12) { m -= 12; y++; }
+  return `${y}-${String(m).padStart(2, '0')}`;
+}
+
 function renderLiqChart() {
   const disc = S.discreet;
+  const scope = S.liqScope || 'tot';
+
+  document.querySelectorAll('[data-liq-scope]').forEach(b => {
+    b.classList.toggle('active', b.dataset.liqScope === scope);
+  });
+
   const ms = movsByProc(S.model, S.proc).filter(m => {
-    const eMeta = S.model.entMap[`${m.proc}||${m.ent}`] || {};
+    const eMeta = S.model.entMap[entKey(m.proc, m.ent)] || {};
     return normKey(eMeta.rol) !== 'pont';
   });
 
@@ -535,28 +575,90 @@ function renderLiqChart() {
   ms.forEach(m => {
     if (m.ym) byYM[m.ym] = (byYM[m.ym] || 0) + m.imp;
   });
-  const yms = Object.keys(byYM).sort();
-  let acc = 0;
-  const pts = yms.map(ym => {
-    acc += byYM[ym];
-    return Math.round(acc);
-  });
+  const rawYMs = Object.keys(byYM).sort();
 
-  document.getElementById('liq-end-lbl').textContent = yms.length ? `Acumulat: ${fmtEur(acc, 0, disc)}` : '';
+  if (!rawYMs.length) {
+    document.getElementById('liq-end-lbl').textContent = '';
+    H.drawChart('chart-liq', {
+      type: 'line',
+      data: { labels: [], datasets: [] },
+      options: { responsive: true, maintainAspectRatio: false }
+    });
+    return;
+  }
+
+  const todayYM = S.model.today.slice(0, 7);
+  const todayYr = parseInt(todayYM.slice(0, 4), 10);
+  const minYM = rawYMs[0];
+  const maxDataYM = rawYMs[rawYMs.length - 1];
+  const maxTimelineYM = [maxDataYM, todayYM, `${S.year}-12`].sort()[2];
+
+  const allYMs = [];
+  const cumMap = {};
+  let acc = 0;
+  let cur = minYM;
+  while (cur <= maxTimelineYM) {
+    acc += byYM[cur] || 0;
+    cumMap[cur] = acc;
+    allYMs.push(cur);
+    cur = shiftYM(cur, 1);
+  }
+
+  const selYM = `${S.year}-${String(S.month).padStart(2, '0')}`;
+  const anchorYM = S.year < todayYr ? selYM : (S.year > todayYr ? selYM : todayYM);
+
+  let startYM = minYM;
+  let endYM = maxDataYM > todayYM ? maxDataYM : todayYM;
+
+  if (scope === '12m') {
+    endYM = anchorYM;
+    startYM = shiftYM(anchorYM, -11);
+  } else if (scope === '24m') {
+    endYM = anchorYM;
+    startYM = shiftYM(anchorYM, -23);
+  } else if (scope === '5a') {
+    endYM = anchorYM;
+    startYM = shiftYM(anchorYM, -59);
+  } else if (scope === 'any') {
+    startYM = `${S.year}-01`;
+    endYM = S.year === todayYr ? todayYM : `${S.year}-12`;
+  }
+
+  if (startYM < minYM) startYM = minYM;
+  if (endYM < startYM) endYM = startYM;
+
+  const visYMs = allYMs.filter(ym => ym >= startYM && ym <= endYM);
+  const pts = visYMs.map(ym => Math.round(cumMap[ym] || 0));
+
+  const prevYM = shiftYM(visYMs[0], -1);
+  const baseBefore = cumMap[prevYM] || 0;
+  const endBal = cumMap[visYMs[visYMs.length - 1]] || 0;
+  const delta = endBal - baseBefore;
+
+  const lblEl = document.getElementById('liq-end-lbl');
+  if (scope === 'tot') {
+    lblEl.innerHTML = `Acumulat: <b>${fmtEur(endBal, 0, disc)}</b>`;
+  } else {
+    lblEl.innerHTML = `Saldo: <b>${fmtEur(endBal, 0, disc)}</b> <span class="${delta >= 0 ? 'pos' : 'neg'}">(${!disc && delta > 0 ? '+' : ''}${fmtEur(delta, 0, disc)})</span>`;
+  }
+
+  const labels = visYMs.length <= 24
+    ? visYMs.map(ym => `${MESOS[parseInt(ym.slice(5, 7), 10) - 1]} ${ym.slice(2, 4)}`)
+    : visYMs;
 
   H.drawChart('chart-liq', {
     type: 'line',
     data: {
-      labels: yms,
+      labels,
       datasets: [{
         label: 'Liquiditat acumulada',
         data: pts,
         borderColor: '#0f766e',
         backgroundColor: 'rgba(15, 118, 110, 0.14)',
         fill: true,
-        pointRadius: 0,
+        pointRadius: visYMs.length <= 24 ? 2.5 : 0,
         pointHitRadius: 10,
-        borderWidth: 2.2,
+        borderWidth: 2.3,
         tension: 0.22
       }]
     },

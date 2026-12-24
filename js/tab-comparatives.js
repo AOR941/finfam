@@ -1,5 +1,5 @@
 /**
- * FINANCES FAMILIARS v0.3 — js/tab-comparatives.js
+ * FINANCES FAMILIARS v0.4 — js/tab-comparatives.js
  * Pestanya 3 (Comparatives): Cost de vida mensual recent (€/mes sobre mesos tancats),
  * Rànquing visual cara a cara (Despeses i Ingressos) amb Bullet Bars, imports visibles, icones i referència a 3 anys,
  * Gràfica evolutiva interactiva ("Cursa d'anys" vs 3 anys / "Últims 18 mesos"), Taula €/mes, Sèries i Fix 12m.

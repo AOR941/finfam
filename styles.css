@@ -1,5 +1,5 @@
 /* ==========================================================================
-   FINANCES FAMILIARS v0.3 — Full d'estils (Profunditat, Discreció i Mòbil 0-Scroll)
+   FINANCES FAMILIARS v0.4 — Full d'estils (Profunditat, Discreció i Mòbil 0-Scroll)
    ========================================================================== */
 
 :root {
@@ -1502,4 +1502,63 @@ details.panel > summary::-webkit-details-marker { display: none; }
   .drw-stats-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .drw-search-inp { max-width: none; }
   .ex-avg-lbl { display: none; }
+}
+
+/* ==========================================================================
+   NOVETATS v0.4 — Icona de marca, Fix menú duplicat, Scrollbars fosques i Layout Inici
+   ========================================================================== */
+
+:root { color-scheme: light; }
+[data-theme="dark"] { color-scheme: dark; }
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+*::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 999px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--muted);
+}
+
+/* Correcció d'especificitat perquè la barra mòbil mai es mostri en escriptori */
+.nav-tabs.mobile-tabs { display: none; }
+
+.brand-logo-img {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  flex-shrink: 0;
+  display: block;
+  box-shadow: var(--shadow-sm);
+}
+
+/* Dues columnes simètriques 50% / 50% sota el Mapa de calor a 1. Inici */
+.grid-2-eq {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 16px;
+  align-items: start;
+}
+.grid-2-eq > .card { margin-bottom: 0; }
+
+details.panel.zero-acc-panel {
+  margin-top: 8px;
+  background: var(--surface-1);
+  border-style: dashed;
+}
+
+@media (max-width: 820px) {
+  .nav-tabs.mobile-tabs { display: flex; }
+  .grid-2-eq { grid-template-columns: minmax(0, 1fr); gap: 12px; }
 }

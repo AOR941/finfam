@@ -1,5 +1,5 @@
 /**
- * FINANCES FAMILIARS v0.3 — js/engine.js
+ * FINANCES FAMILIARS v0.4 — js/engine.js
  * Motor financer pur (zero manipulació del DOM i zero regles ni noms "hardcoded").
  * Tot el comportament es governa des de les 5 taules del Nucli.
  */
@@ -18,6 +18,10 @@ export function normKey(s) {
     .toLowerCase()
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '');
+}
+
+export function entKey(proc, ent) {
+  return `${normKey(proc)}||${normKey(ent)}`;
 }
 
 export function toBool(v) {
@@ -226,6 +230,9 @@ export function buildModel(rawPayload) {
   const areaIconMap = pickTopIcon(areaIconVotes);
 
   const entMap = {};
+  const entCanonMap = {};
+  const procCanonMap = {};
+  const adhocEntCanon = {};
   const pontEntities = [];
   const procFromEnt = [];
   const seenProc = new Set();
@@ -233,16 +240,25 @@ export function buildModel(rawPayload) {
 
   entitats.forEach(e => {
     if (!e.procedencia || !e.entitat) return;
-    const key = `${e.procedencia}||${e.entitat}`;
-    entMap[key] = e;
+    const pNorm = normKey(e.procedencia);
+    if (!procCanonMap[pNorm]) procCanonMap[pNorm] = e.procedencia;
+    const canonP = procCanonMap[pNorm];
+    e.procedencia = canonP;
+
+    const exactKey = `${canonP}||${e.entitat}`;
+    const normEKey = entKey(canonP, e.entitat);
+    entMap[exactKey] = e;
+    entMap[normEKey] = e;
+    entCanonMap[normEKey] = e;
+
     if (normKey(e.rol) === 'pont') {
       pontEntities.push(e);
     } else if (e.activa !== false) {
-      activeDiarySet.add(e.procedencia);
+      activeDiarySet.add(canonP);
     }
-    if (!seenProc.has(e.procedencia)) {
-      seenProc.add(e.procedencia);
-      procFromEnt.push(e.procedencia);
+    if (!seenProc.has(canonP)) {
+      seenProc.add(canonP);
+      procFromEnt.push(canonP);
     }
   });
 
@@ -280,11 +296,11 @@ export function buildModel(rawPayload) {
   for (let i = 1; i < movRows.length; i++) {
     const r = movRows[i];
     if (!r) continue;
-    const ent = cEnt >= 0 ? String(r[cEnt] ?? '').trim() : '';
+    const rawEnt = cEnt >= 0 ? String(r[cEnt] ?? '').trim() : '';
     const rawCat = cCat >= 0 ? String(r[cCat] ?? '').trim() : '';
     const dValRaw = cDVal >= 0 ? toISODate(r[cDVal]) : '';
     const dMovRaw = cDMov >= 0 ? toISODate(r[cDMov]) : '';
-    if (!ent && !rawCat && !dValRaw && !dMovRaw) continue;
+    if (!rawEnt && !rawCat && !dValRaw && !dMovRaw) continue;
 
     const dVal = dValRaw || dMovRaw;
     const dMov = dMovRaw || dValRaw;
@@ -295,11 +311,20 @@ export function buildModel(rawPayload) {
     if (isNaN(yr) || isNaN(mo)) continue;
     yearsSet.add(yr);
 
-    const proc = cProc >= 0 ? String(r[cProc] ?? '').trim() : '';
+    const rawProc = cProc >= 0 ? String(r[cProc] ?? '').trim() : '';
+    const pNorm = normKey(rawProc);
+    const proc = rawProc ? (procCanonMap[pNorm] || (procCanonMap[pNorm] = rawProc)) : '';
     if (proc && !seenProc.has(proc)) {
       seenProc.add(proc);
       procFromEnt.push(proc);
     }
+
+    // Unifica el nom d'Entitat contra Entitats ignorant majúscules/minúscules i accents
+    const eNormKey = entKey(proc, rawEnt);
+    const matchedEnt = entCanonMap[eNormKey];
+    const ent = matchedEnt
+      ? matchedEnt.entitat
+      : (rawEnt ? (adhocEntCanon[eNormKey] || (adhocEntCanon[eNormKey] = rawEnt)) : '');
 
     const isKnownCat = Boolean(rawCat && dictMap[rawCat]);
     const dOrig = dictMap[rawCat] || {};
@@ -313,7 +338,8 @@ export function buildModel(rawPayload) {
 
     const rowExc = cExc >= 0 ? String(r[cExc] ?? '').trim() : '';
     const exc = rowExc || dOrig['excepcio per defecte'] || '';
-    const contrapart = dOrig.contrapart || dVig.contrapart || '';
+    const rawContrapart = dOrig.contrapart || dVig.contrapart || '';
+    const contrapart = rawContrapart ? (procCanonMap[normKey(rawContrapart)] || rawContrapart) : '';
     const imp = Math.round(toNum(cImp >= 0 ? r[cImp] : 0) * 100) / 100;
     const icona = dVig.icona || dOrig.icona || catIconMap[vigName] || '';
 
@@ -440,10 +466,6 @@ export function getBudgetForYear(model, yr) {
   return { rows: all.filter(b => b.any === nearest), refYear: nearest, isFallback: true };
 }
 
-/**
- * Retorna una finestra de N mesos tancats (YYYY-MM) fins al tall seleccionat.
- * Si el mes seleccionat és el mes actual en curs (o futur), pren com a últim mes tancat el mes anterior.
- */
 export function getClosedMonthsWindow(model, refYear, refMonth, count) {
   const today = model?.today || todayISO();
   const tYr = parseInt(today.slice(0, 4), 10);
@@ -485,7 +507,7 @@ export function getClosedMonthsWindow(model, refYear, refMonth, count) {
   };
 }
 
-/* ======================== CONCILIACIÓ DINÀMICA (ZERO NOMS AL CODI) ======================== */
+/* ======================== CONCILIACIÓ DINÀMICA (ANUAL I MENSUAL 12M) ======================== */
 
 export function calcConciliacio(model) {
   const movs = model.movs;
@@ -512,18 +534,27 @@ export function calcConciliacio(model) {
   const pontLookup = {};
   model.pontEntities.forEach(e => {
     const cKey = ensureCol(`pont:${e.procedencia}||${e.entitat}`, `Pont ${e.procedencia}·${e.entitat}`);
-    pontLookup[`${e.procedencia}||${e.entitat}`] = cKey;
+    pontLookup[entKey(e.procedencia, e.entitat)] = cKey;
   });
 
   const byYear = {};
+  const byYM = {};
   const colTotals = {};
   const colIds = {};
 
-  const addCell = (yr, cKey, imp, movId) => {
+  const addCell = (yr, ym, cKey, imp, movId) => {
     if (!byYear[yr]) byYear[yr] = {};
     if (!byYear[yr][cKey]) byYear[yr][cKey] = { sum: 0, ids: [] };
     byYear[yr][cKey].sum += imp;
     byYear[yr][cKey].ids.push(movId);
+
+    if (ym) {
+      if (!byYM[ym]) byYM[ym] = {};
+      if (!byYM[ym][cKey]) byYM[ym][cKey] = { sum: 0, ids: [] };
+      byYM[ym][cKey].sum += imp;
+      byYM[ym][cKey].ids.push(movId);
+    }
+
     colTotals[cKey] = (colTotals[cKey] || 0) + imp;
     if (!colIds[cKey]) colIds[cKey] = [];
     colIds[cKey].push(movId);
@@ -561,15 +592,15 @@ export function calcConciliacio(model) {
       } else {
         cKey = ensureCol('tc:global', 'Traspàs Comú');
       }
-      addCell(m.any, cKey, m.imp, m.id);
+      addCell(m.any, m.ym, cKey, m.imp, m.id);
     } else if (tNorm === 'traspas propi') {
       const cKey = ensureCol('tp:global', 'Traspassos Banc');
-      addCell(m.any, cKey, m.imp, m.id);
+      addCell(m.any, m.ym, cKey, m.imp, m.id);
     }
 
-    const pKey = pontLookup[`${m.proc}||${m.ent}`];
+    const pKey = pontLookup[entKey(m.proc, m.ent)];
     if (pKey) {
-      addCell(m.any, pKey, m.imp, m.id);
+      addCell(m.any, m.ym, pKey, m.imp, m.id);
     }
   });
 
@@ -584,6 +615,44 @@ export function calcConciliacio(model) {
     columns.some(c => Math.abs(byYear[y][c.key]?.sum || 0) >= 0.02)
   );
 
+  const today = model.today || todayISO();
+  let cy = parseInt(today.slice(0, 4), 10);
+  let cm = parseInt(today.slice(5, 7), 10);
+  const todayYM = `${cy}-${String(cm).padStart(2, '0')}`;
+
+  const last12Set = new Set();
+  for (let i = 0; i < 12; i++) {
+    last12Set.add(`${cy}-${String(cm).padStart(2, '0')}`);
+    cm--;
+    if (cm <= 0) { cm = 12; cy--; }
+  }
+  Object.keys(byYM).forEach(ym => {
+    if (ym > todayYM && columns.some(c => Math.abs(byYM[ym]?.[c.key]?.sum || 0) >= 0.02)) {
+      last12Set.add(ym);
+    }
+  });
+
+  const last12YMs = Array.from(last12Set).sort((a, b) => b.localeCompare(a));
+  const nonZero12YMs = last12YMs.filter(ym =>
+    columns.some(c => Math.abs(byYM[ym]?.[c.key]?.sum || 0) >= 0.02)
+  );
+
+  const col12Totals = {};
+  const col12Ids = {};
+  columns.forEach(c => {
+    col12Totals[c.key] = 0;
+    col12Ids[c.key] = [];
+  });
+  last12YMs.forEach(ym => {
+    columns.forEach(c => {
+      const cell = byYM[ym]?.[c.key];
+      if (cell) {
+        col12Totals[c.key] += cell.sum;
+        col12Ids[c.key].push(...cell.ids);
+      }
+    });
+  });
+
   let sumAbsGlobal = 0;
   let netSignedGlobal = 0;
   columns.forEach(c => {
@@ -595,10 +664,15 @@ export function calcConciliacio(model) {
   return {
     columns,
     byYear,
+    byYM,
     allYears,
     nonZeroYears,
+    last12YMs,
+    nonZero12YMs,
     colTotals,
     colIds,
+    col12Totals,
+    col12Ids,
     sumAbsGlobal,
     netSignedGlobal,
     isOk: sumAbsGlobal < 0.05,
@@ -636,7 +710,6 @@ export function calcHeaderStatus(model, selYear = null, selMonth = null) {
 
   const conc = calcConciliacio(model);
 
-  // 1. Alarmes del sistema (coses a corregir o actualitzar als fulls)
   const alarms = [];
   if (!conc.isOk) {
     alarms.push({
@@ -670,7 +743,6 @@ export function calcHeaderStatus(model, selYear = null, selMonth = null) {
     }
   });
 
-  // 2. Avisos de pressupost (separats de les alarmes del sistema)
   const budgetAlerts = [];
   const yr = selYear || parseInt(today.slice(0, 4), 10);
   const mo = selMonth || parseInt(today.slice(5, 7), 10);

@@ -1,5 +1,5 @@
 /**
- * FINANCES FAMILIARS v0.3 — js/tab-explorador.js
+ * FINANCES FAMILIARS v0.4 — js/tab-explorador.js
  * Pestanya 4 (Explorador): Filtres en cascada, commutador Columnes vs Àrea apilada sempre en positiu
  * (acumulat continu per defecte + opció reinici anual) i llistat inferior agrupat i desplegable.
  */
